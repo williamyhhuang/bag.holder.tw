@@ -3,10 +3,8 @@ from zoneinfo import ZoneInfo
 
 from src.application.services.mtx_60m_ma_alert import (
     completed_candles,
-    detect_ma5_cross,
     evaluate_ma_alert,
     format_alert,
-    format_ma5_cross_alert,
     held_positions,
     load_candle_state,
     load_last_signal,
@@ -412,29 +410,6 @@ def _rows5(closes):
     return [(start + timedelta(minutes=5 * i), c) for i, c in enumerate(closes)]
 
 
-def test_detects_close_crossing_above_ma5():
-    result = detect_ma5_cross(_rows5([100, 100, 100, 100, 100, 99, 105]))
-    assert result is not None
-    assert result.direction == "up"
-    assert result.close > result.ma5
-
-
-def test_detects_close_crossing_below_ma5():
-    result = detect_ma5_cross(_rows5([100, 100, 100, 100, 100, 101, 95]))
-    assert result is not None
-    assert result.direction == "down"
-    assert result.close < result.ma5
-
-
-def test_no_cross_when_already_above_or_below_ma5():
-    assert detect_ma5_cross(_rows5([100, 101, 102, 103, 104, 105, 106])) is None
-    assert detect_ma5_cross(_rows5([106, 105, 104, 103, 102, 101, 100])) is None
-
-
-def test_ma5_cross_requires_six_bars():
-    assert detect_ma5_cross(_rows5([100, 100, 100, 100, 105])) is None
-
-
 def test_held_positions_filters_tmf_with_lots():
     positions = [
         TMF_LONG,
@@ -446,18 +421,12 @@ def test_held_positions_filters_tmf_with_lots():
     assert [p["symbol"] for p in held] == ["FITMF", "TMFK6"]
 
 
-def test_formats_ma5_cross_alert_with_position():
-    cross = detect_ma5_cross(_rows5([100, 100, 100, 100, 100, 101, 95]))
-    message = format_ma5_cross_alert("TMFK6", "day", cross, [TMF_LONG])
-    assert "🔽 微台 5K 跌破 MA5（持倉通知）" in message
-    assert "FITMF 202611 多單 2 口 @ 22000" in message
-
-
 def _position_msgs(sent):
-    return [m for m in sent if "持倉通知" in m]
+    return [m for m in sent if "出場訊號" in m or "加碼訊號" in m]
 
 
-def test_5m_runner_sends_ma5_cross_only_when_holding(tmp_path):
+def test_5m_runner_sends_exit_signal_only_when_holding(tmp_path):
+    """持倉通知已併入 K 棒策略：持多單時跌破 5/5 → 多單出場訊號（附持倉）。"""
     runner = _load_runner()
     now = datetime(2026, 10, 21, 10, 0, tzinfo=TW)
     closes = [100] * 25 + [101, 95]  # 最後一根跌破 MA5
@@ -468,14 +437,16 @@ def test_5m_runner_sends_ma5_cross_only_when_holding(tmp_path):
 
     sent = []
     _run_5m(runner, tmp_path / "held", closes, now, sent, positions=[TMF_LONG])
-    assert len(_position_msgs(sent)) == 1 and "跌破 MA5" in _position_msgs(sent)[0]
+    msgs = _position_msgs(sent)
+    assert len(msgs) == 1 and "多單出場訊號" in msgs[0] and "跌破 5/5" in msgs[0]
+    assert "FITMF 202611 多單 2 口 @ 22000" in msgs[0]
 
     # 同一根 K 重跑不重複通知
     _run_5m(runner, tmp_path / "held", closes, now, sent, positions=[TMF_LONG])
     assert len(_position_msgs(sent)) == 1
 
 
-def test_5m_runner_ignores_position_query_failure(tmp_path):
+def test_5m_runner_position_query_failure_skips_exit_signals(tmp_path):
     runner = _load_runner()
     sent = []
     closes = [100] * 25 + [101, 95]

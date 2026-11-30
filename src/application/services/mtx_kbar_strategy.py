@@ -1,23 +1,24 @@
-"""微台 5K K 棒策略訊號（虛擬部位）。
+"""微台 5K K 棒策略訊號（依富邦實際持倉決定發哪一類通知）。
+
+空手 → 進場訊號；持有多單 → 加碼／出場訊號；持有空單 → 出場訊號。
+持倉查詢失敗時只判斷進場訊號。
 
 記號：「5/5」= 5K 的 MA5、「5/20」= 5K 的 MA20、「60/5」= 60K 的 MA5。
 「站上」= 前一根收盤 <= 前一根均線，且本根收盤 > 本根均線；「跌破」為鏡像。
 
-做多進場（空手時，任一成立即進場，各自標示觸發原因）：
+做多進場（空手時，任一成立即通知，各自標示觸發原因）：
   L1 三線多排（5K 或 60K 任一符合 MA5>=MA10>=MA20 且斜率皆正）＋ 站上 5/5
   L2 區間低破底拉回收下引線：最低價跌破前 N 根最低點，且下引線 >= 振幅 X%，
      之後 M 根內（含當根）收盤站上 5/5
   L3 60K 長紅棒（實體 > 門檻點數）收完後，5K 低點未跌破其低點，且 5K 收盤站上其高點
      （超過 N 根 60K 未觸發即失效）
-做多加碼：持有多單且尚未加碼時，站上 5/20
+做多加碼：持有多單時站上 5/20（同根已出場則不發）
 做多出場：跌破 5/5，或 5/5 與 60/5 同時下彎（斜率 < 0）
 
 做空進場（空手時）：
   S1 三線空排（5K 或 60K 任一）＋ 跌破 5/5
   S2 最近一根已完成 60K 為長紅時，5K 收盤跌破其低點（上一根 5K 收盤仍在低點之上）
 做空出場：站上 5/5，或紅 K 實體吞噬前根黑 K
-
-同一根 K 先判斷出場，出場後可依同根條件反向進場。
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -43,12 +44,8 @@ class StrategyParams:
 
 @dataclass
 class StrategyState:
-    """跨排程保存的虛擬部位與待確認型態。"""
+    """跨排程保存的待確認型態（不含部位；部位一律以富邦實際持倉為準）。"""
 
-    side: Optional[str] = None  # "long" / "short" / None
-    entry_time: Optional[str] = None
-    entry_price: Optional[float] = None
-    added: bool = False
     last_bar: Optional[str] = None
     # L2：最近一根破底下引線 K 的時間
     shadow_bar: Optional[str] = None
@@ -69,7 +66,6 @@ class StrategyEvent:
     reasons: tuple[str, ...]
     ma5: float
     ma20: Optional[float]
-    entry_price: Optional[float] = None
 
 
 def _ma(closes: np.ndarray, period: int, end: int) -> Optional[float]:
@@ -155,6 +151,7 @@ def _step(
     state: StrategyState,
     params: StrategyParams,
     interval_minutes: int,
+    held_sides: Optional[set[str]],
 ) -> list[StrategyEvent]:
     bar = bars[i]
     prev = bars[i - 1]
@@ -168,10 +165,10 @@ def _step(
     align60_signal, slope60, done60 = _sixty_context(bars60, bar.time + timedelta(minutes=interval_minutes))
     events: list[StrategyEvent] = []
 
-    def emit(kind: str, side: str, reasons: list[str], entry_price: Optional[float] = None) -> None:
+    def emit(kind: str, side: str, reasons: list[str]) -> None:
         events.append(StrategyEvent(
             bar_time=bar.time, kind=kind, side=side, price=bar.close,
-            reasons=tuple(reasons), ma5=ma5 or 0.0, ma20=ma20, entry_price=entry_price,
+            reasons=tuple(reasons), ma5=ma5 or 0.0, ma20=ma20,
         ))
 
     # ── 更新待確認型態 ──────────────────────────────────────────────
@@ -193,35 +190,30 @@ def _step(
         if bar.low < (state.long_red_low or 0) or age > params.long_red_hold_bars:
             state.long_red_bar = state.long_red_high = state.long_red_low = None
 
-    # ── 出場 ─────────────────────────────────────────────────────
-    if state.side == "long":
+    # ── 持有多單：出場／加碼 ───────────────────────────────────────
+    if held_sides is not None and "long" in held_sides:
         reasons = []
         if cross5 == "down":
             reasons.append("跌破 5/5")
         if slope5 is not None and slope60 is not None and slope5 < 0 and slope60 < 0:
             reasons.append("5/5 與 60/5 下彎")
         if reasons:
-            emit("exit", "long", reasons, state.entry_price)
-            state.side = state.entry_time = state.entry_price = None
-            state.added = False
-    elif state.side == "short":
+            emit("exit", "long", reasons)
+        elif cross20 == "up":
+            emit("add", "long", ["站上 5/20"])
+
+    # ── 持有空單：出場 ───────────────────────────────────────────
+    if held_sides is not None and "short" in held_sides:
         reasons = []
         if cross5 == "up":
             reasons.append("站上 5/5")
         if is_bullish_engulfing(prev, bar):
             reasons.append("紅 K 實體吞噬前根黑 K")
         if reasons:
-            emit("exit", "short", reasons, state.entry_price)
-            state.side = state.entry_time = state.entry_price = None
-            state.added = False
+            emit("exit", "short", reasons)
 
-    # ── 加碼 ─────────────────────────────────────────────────────
-    if state.side == "long" and not state.added and cross20 == "up":
-        emit("add", "long", ["站上 5/20"], state.entry_price)
-        state.added = True
-
-    # ── 進場 ─────────────────────────────────────────────────────
-    if state.side is None:
+    # ── 空手（或持倉未知）：進場 ──────────────────────────────────
+    if not held_sides:
         long_reasons = []
         bull_frames = [n for n, s in (("5K", align5_signal), ("60K", align60_signal)) if s == "long"]
         if cross5 == "up" and bull_frames:
@@ -247,17 +239,14 @@ def _step(
         ):
             short_reasons.append(f"跌破前根 60K 長紅低點 {last60.low:.0f}")
 
-        # 多空同時成立時互相矛盾，不進場
+        # 多空同時成立時互相矛盾，不通知
         if long_reasons and not short_reasons:
             emit("entry", "long", long_reasons)
-            state.side, state.entry_price = "long", bar.close
-            state.entry_time, state.added = bar.time.isoformat(), False
+            # 型態已用掉，避免下一根重複發同一個進場訊號
             state.shadow_bar = None
             state.long_red_bar = state.long_red_high = state.long_red_low = None
         elif short_reasons and not long_reasons:
             emit("entry", "short", short_reasons)
-            state.side, state.entry_price = "short", bar.close
-            state.entry_time, state.added = bar.time.isoformat(), False
 
     return events
 
@@ -266,12 +255,15 @@ def run_strategy(
     bars5: Sequence[Bar],
     bars60: Sequence[Bar],
     state: StrategyState,
+    held_sides: Optional[set[str]] = frozenset(),
     params: StrategyParams = StrategyParams(),
     *,
     interval_minutes: int = 5,
 ) -> tuple[list[StrategyEvent], StrategyState]:
     """依序處理 state.last_bar 之後的已完成 K 棒，回傳事件與新狀態。
 
+    held_sides：目前富邦實際持有的微台方向（{"long"}、{"short"}、空集合 = 空手）；
+    None 表示持倉查詢失敗，只判斷進場訊號。
     首次執行（無 last_bar）只處理最新一根，避免歷史 K 棒灌爆通知；
     之前的 K 棒仍會用來計算均線。
     """
@@ -289,12 +281,13 @@ def run_strategy(
 
     events: list[StrategyEvent] = []
     for i in range(start, len(bars)):
-        events.extend(_step(bars, i, closes, bars60, new_state, params, interval_minutes))
+        events.extend(_step(bars, i, closes, bars60, new_state, params, interval_minutes, held_sides))
         new_state.last_bar = bars[i].time.isoformat()
     return events, new_state
 
 
 def load_strategy_state(path: Path) -> StrategyState:
+    """讀取型態狀態；舊版虛擬部位欄位會被忽略。"""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError):
@@ -315,29 +308,56 @@ def save_strategy_state(path: Path, state: StrategyState) -> None:
     temporary.replace(path)
 
 
-def format_strategy_event(symbol: str, session: str, event: StrategyEvent, interval_minutes: int = 5) -> str:
+def position_side(pos: Mapping[str, object]) -> Optional[str]:
+    """富邦部位買賣別 → "long" / "short"；無法辨識回傳 None。"""
+    text = str(pos.get("buy_sell") or "").lower()
+    if "buy" in text or text == "b":
+        return "long"
+    if "sell" in text or text == "s":
+        return "short"
+    return None
+
+
+def _lots(pos: Mapping[str, object]) -> int:
+    return int(pos.get("tradable_lot") or 0) or int(pos.get("orig_lots") or 0)
+
+
+def format_strategy_event(
+    symbol: str,
+    session: str,
+    event: StrategyEvent,
+    positions: Optional[Sequence[Mapping[str, object]]] = (),
+    interval_minutes: int = 5,
+) -> str:
+    """策略通知；出場／加碼附上對應方向的實際持倉與未實現損益點數。"""
     session_label = "日盤" if session == "day" else "夜盤"
     side_label = "多單" if event.side == "long" else "空單"
     if event.kind == "entry":
-        title = f"{'🟢 做多' if event.side == 'long' else '🔴 做空'}進場"
+        title = f"{'🟢 做多' if event.side == 'long' else '🔴 做空'}進場訊號"
     elif event.kind == "add":
-        title = "➕ 多單加碼"
+        title = "➕ 多單加碼訊號"
     else:
-        title = f"⚪️ {side_label}出場"
+        title = f"⚪️ {side_label}出場訊號"
     lines = [
-        f"{title}（微台 {interval_minutes}K 策略・虛擬部位）",
+        f"{title}（微台 {interval_minutes}K）",
         f"商品：{symbol}｜{session_label}",
         f"K棒：{event.bar_time.strftime('%Y-%m-%d %H:%M')}｜收盤：{event.price:.0f}",
         f"MA5：{event.ma5:.2f}" + (f"｜MA20：{event.ma20:.2f}" if event.ma20 is not None else ""),
         f"條件：{'；'.join(event.reasons)}",
     ]
-    if event.entry_price is not None:
-        if event.kind == "exit":
-            pnl = event.price - event.entry_price
-            if event.side == "short":
-                pnl = -pnl
-            lines.append(f"進場價：{event.entry_price:.0f}｜損益：{pnl:+.0f} 點")
-        else:
-            lines.append(f"進場價：{event.entry_price:.0f}")
+    if positions is None:
+        lines.append("持倉：查詢失敗（僅判斷進場訊號）")
+    elif event.kind == "entry":
+        lines.append("持倉：無")
+    else:
+        sign = 1 if event.side == "long" else -1
+        for pos in positions:
+            if position_side(pos) != event.side:
+                continue
+            cost = float(pos.get("price") or 0)
+            pnl = (event.price - cost) * sign
+            lines.append(
+                f"持倉：{pos.get('symbol')} {pos.get('expiry_date')} {side_label} "
+                f"{_lots(pos)} 口 @ {cost:.0f}｜損益 {pnl:+.0f} 點"
+            )
     return "\n".join(lines)
-

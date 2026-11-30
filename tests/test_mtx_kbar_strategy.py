@@ -17,6 +17,7 @@ from src.application.services.mtx_kbar_strategy import (
     is_long_red,
     is_range_low_shadow,
     load_strategy_state,
+    position_side,
     run_strategy,
     save_strategy_state,
 )
@@ -35,11 +36,14 @@ def _flat_bars(closes, step=5):
     return [_bar(i, c, c + 1, c - 1, c, step) for i, c in enumerate(closes)]
 
 
-def _run_last(bars, state=None, bars60=()):
-    """只處理最後一根（模擬上一次排程已處理到倒數第二根）。"""
+LONG, SHORT, FLAT = {"long"}, {"short"}, set()
+
+
+def _run_last(bars, held=FLAT, bars60=(), state=None):
+    """只處理最後一根（模擬上一次排程已處理到倒數第二根）。held = 富邦實際持倉方向。"""
     state = state or StrategyState()
     state.last_bar = bars[-2].time.isoformat()
-    return run_strategy(bars, list(bars60), state, PARAMS)
+    return run_strategy(bars, list(bars60), state, held, PARAMS)
 
 
 # ── 型態判斷 ────────────────────────────────────────────────────
@@ -85,17 +89,16 @@ def test_long_entry_on_bull_alignment_and_ma5_cross_up():
     assert [e.kind for e in events] == ["entry"]
     assert events[0].side == "long"
     assert "三線多排（5K）" in events[0].reasons[0]
-    assert state.side == "long" and state.entry_price == 160
+
 
 
 def test_long_entry_allowed_by_60k_alignment_only():
     closes = [100] * 25 + [99, 101]  # 5K 無排列，最後站上 MA5
     bars = _flat_bars(closes)
     bars60 = [Bar(START - timedelta(hours=30 - i), 0 + 100 + i, 101 + i, 99 + i, 100 + i) for i in range(25)]
-    events, state = _run_last(bars, bars60=bars60)
+    events, _ = _run_last(bars, bars60=bars60)
     assert len(events) == 1
     assert "60K" in events[0].reasons[0]
-    assert state.side == "long"
 
 
 def _choppy(n, base=100):
@@ -105,9 +108,8 @@ def _choppy(n, base=100):
 
 def test_no_entry_without_alignment_or_pattern():
     bars = _flat_bars(_choppy(25) + [99, 102])
-    events, state = _run_last(bars)
+    events, _ = _run_last(bars)
     assert events == []
-    assert state.side is None
 
 
 def test_range_low_shadow_then_ma5_cross_up_enters_long():
@@ -116,7 +118,7 @@ def test_range_low_shadow_then_ma5_cross_up_enters_long():
     bars.append(_bar(23, 100, 100.5, 99, 99.5))
     bars.append(_bar(24, 98, 103, 98, 102))   # 站上 MA5
     state = StrategyState(last_bar=bars[21].time.isoformat())
-    events, state = run_strategy(bars, [], state, PARAMS)
+    events, state = run_strategy(bars, [], state, FLAT, PARAMS)
     assert len(events) == 1
     assert any("區間低破底收下引線" in r for r in events[0].reasons)
 
@@ -128,7 +130,7 @@ def test_range_low_shadow_expires_after_confirm_bars():
         bars.append(_bar(i, 99.5, 100, 99, 99.5))
     bars.append(_bar(30, 98, 103, 98, 102))
     state = StrategyState(last_bar=bars[21].time.isoformat())
-    events, _ = run_strategy(bars, [], state, PARAMS)
+    events, _ = run_strategy(bars, [], state, FLAT, PARAMS)
     assert events == []
 
 
@@ -162,7 +164,7 @@ def test_60k_long_red_is_tracked_until_triggered():
 def test_5k_bar_does_not_count_as_long_red():
     bars = _flat_bars(_choppy(22, 1000))
     bars.append(_bar(22, 1000, 1610, 990, 1600))  # 5K 長紅不再列入型態
-    _, state = _run_last(bars, StrategyState(side="short", entry_price=2000))
+    _, state = _run_last(bars, SHORT)
     assert state.long_red_bar is None
 
 
@@ -171,7 +173,7 @@ def test_60k_long_red_invalidated_when_5k_low_broken():
     bars.append(_bar(22, 1000, 1001, 980, 1000))   # 跌破 60K 長紅低點 → 失效
     bars.append(_bar(23, 1000, 1650, 1000, 1620))
     state = StrategyState(last_bar=bars[21].time.isoformat())
-    events, state = run_strategy(bars, [_red60()], state, PARAMS)
+    events, state = run_strategy(bars, [_red60()], state, FLAT, PARAMS)
     assert not any(any("60K 長紅低點" in r for r in e.reasons) for e in events)
 
 
@@ -184,29 +186,25 @@ def test_60k_long_red_expires_after_hold_bars():
     assert state.long_red_bar is None
 
 
-def test_add_on_when_long_and_cross_ma20():
+def test_add_on_when_holding_long_and_cross_ma20():
     closes = [100] * 25 + [90, 92]
     bars = _flat_bars(closes)
     bars.append(_bar(27, 92, 120, 92, 115))  # 站上 MA5 與 MA20
-    state = StrategyState(side="long", entry_price=95, entry_time=bars[0].time.isoformat())
-    events, state = _run_last(bars, state)
+    events, _ = _run_last(bars, LONG)
     assert [(e.kind, e.reasons) for e in events] == [("add", ("站上 5/20",))]
-    assert state.added is True
-    # 已加碼不重複
-    bars.append(_bar(28, 115, 116, 80, 85))
-    bars.append(_bar(29, 85, 130, 85, 125))
-    state.side = "long"
-    events, _ = run_strategy(bars, [], state, PARAMS)
+    # 空手時同一根是進場判斷，不發加碼
+    events, _ = _run_last(bars, FLAT)
     assert not any(e.kind == "add" for e in events)
 
 
-def test_long_exit_on_ma5_cross_down():
+def test_long_exit_only_when_holding_long():
     bars = _flat_bars([100 + i for i in range(25)] + [110])
-    state = StrategyState(side="long", entry_price=105, entry_time=bars[0].time.isoformat())
-    events, state = _run_last(bars, state)
-    assert events[0].kind == "exit" and events[0].side == "long"
+    events, _ = _run_last(bars, LONG)
+    assert [(e.kind, e.side) for e in events] == [("exit", "long")]
     assert "跌破 5/5" in events[0].reasons
-    assert state.side is None
+    # 持空單時不發多單出場
+    events, _ = _run_last(bars, SHORT)
+    assert not any(e.side == "long" for e in events)
 
 
 def test_long_exit_when_5k_and_60k_ma5_turn_down():
@@ -215,10 +213,25 @@ def test_long_exit_when_5k_and_60k_ma5_turn_down():
     bars = _flat_bars(closes)
     bars60 = [Bar(START - timedelta(hours=10 - i), 100, 101, 99, c)
               for i, c in enumerate([100, 100, 100, 100, 130, 100, 100, 100, 100, 100])]
-    state = StrategyState(side="long", entry_price=100, entry_time=bars[0].time.isoformat())
-    events, state = _run_last(bars, state, bars60)
+    events, _ = _run_last(bars, LONG, bars60)
     assert events and events[0].kind == "exit"
     assert "5/5 與 60/5 下彎" in events[0].reasons
+
+
+def test_no_entry_signals_while_holding():
+    closes = [100 + i * 2 for i in range(25)] + [140, 160]  # 空手時為做多進場
+    bars = _flat_bars(closes)
+    events, _ = _run_last(bars, LONG)
+    assert not any(e.kind == "entry" for e in events)
+
+
+def test_position_query_failure_only_checks_entries():
+    bars = _flat_bars([100 + i for i in range(25)] + [110])  # 跌破 5/5
+    events, _ = _run_last(bars, None)
+    assert not any(e.kind in ("exit", "add") for e in events)
+    closes = [100 + i * 2 for i in range(25)] + [140, 160]
+    events, _ = _run_last(_flat_bars(closes), None)
+    assert [(e.kind, e.side) for e in events] == [("entry", "long")]
 
 
 # ── 做空 ────────────────────────────────────────────────────────
@@ -226,21 +239,16 @@ def test_long_exit_when_5k_and_60k_ma5_turn_down():
 def test_short_entry_on_bear_alignment_and_ma5_cross_down():
     closes = [200 - i * 2 for i in range(25)] + [160, 140]
     bars = _flat_bars(closes)
-    events, state = _run_last(bars)
+    events, _ = _run_last(bars)
     assert [(e.kind, e.side) for e in events] == [("entry", "short")]
     assert "三線空排（5K）" in events[0].reasons[0]
-    assert state.side == "short"
-
-
-
 
 def test_short_entry_on_5k_break_of_previous_60k_long_red_low():
     bars = _flat_bars(_choppy(22, 1000))
     bars.append(_bar(22, 1000, 1001, 980, 985))
-    events, state = _run_last(bars, bars60=[_red60()])
+    events, _ = _run_last(bars, bars60=[_red60()])
     assert events[0].side == "short"
     assert "跌破前根 60K 長紅低點 990" in events[0].reasons
-    assert state.side == "short"
 
 
 def test_short_needs_cross_of_60k_long_red_low():
@@ -255,20 +263,22 @@ def test_short_exit_on_bullish_engulfing():
     bars = _flat_bars([100] * 24)
     bars.append(_bar(24, 99, 100, 90, 92))   # 黑 K
     bars.append(_bar(25, 91, 100, 90, 99.5))  # 實體吞噬（仍在 MA5 下）
-    state = StrategyState(side="short", entry_price=105, entry_time=bars[0].time.isoformat())
-    events, state = _run_last(bars, state)
-    assert events[0].kind == "exit" and events[0].side == "short"
+    events, _ = _run_last(bars, SHORT)
+    assert [(e.kind, e.side) for e in events] == [("exit", "short")]
     assert "紅 K 實體吞噬前根黑 K" in events[0].reasons
-    assert state.side is None
 
 
-def test_short_exit_on_ma5_cross_up_then_reverse_long():
+def test_short_exit_on_ma5_cross_up():
     closes = [100 + i * 2 for i in range(25)] + [140, 160]
-    bars = _flat_bars(closes)
-    state = StrategyState(side="short", entry_price=170, entry_time=bars[0].time.isoformat())
-    events, state = _run_last(bars, state)
-    assert [(e.kind, e.side) for e in events] == [("exit", "short"), ("entry", "long")]
-    assert state.side == "long"
+    events, _ = _run_last(_flat_bars(closes), SHORT)
+    assert [(e.kind, e.side) for e in events] == [("exit", "short")]
+    assert "站上 5/5" in events[0].reasons
+
+
+def test_holding_both_sides_checks_both_exits():
+    closes = [100 + i * 2 for i in range(25)] + [140, 160]  # 站上 5/5
+    events, _ = _run_last(_flat_bars(closes), {"long", "short"})
+    assert ("exit", "short") in [(e.kind, e.side) for e in events]
 
 
 # ── 執行流程與狀態 ──────────────────────────────────────────────
@@ -276,30 +286,50 @@ def test_short_exit_on_ma5_cross_up_then_reverse_long():
 def test_first_run_only_processes_latest_bar_and_is_idempotent():
     closes = [100 + i * 2 for i in range(25)] + [140, 160]
     bars = _flat_bars(closes)
-    events, state = run_strategy(bars, [], StrategyState(), PARAMS)
+    events, state = run_strategy(bars, [], StrategyState(), FLAT, PARAMS)
     assert len(events) == 1
     assert state.last_bar == bars[-1].time.isoformat()
-    again, _ = run_strategy(bars, [], state, PARAMS)
+    again, _ = run_strategy(bars, [], state, FLAT, PARAMS)
     assert again == []
 
 
 def test_state_round_trip(tmp_path):
     path = tmp_path / "s.json"
-    state = StrategyState(side="long", entry_price=1.5, added=True, last_bar="x")
+    state = StrategyState(last_bar="x", shadow_bar="y", long_red_low=1.5)
     save_strategy_state(path, state)
     assert load_strategy_state(path) == state
+    # 舊版虛擬部位欄位直接忽略
+    path.write_text('{"side": "long", "entry_price": 1, "last_bar": "z"}')
+    assert load_strategy_state(path) == StrategyState(last_bar="z")
     assert load_strategy_state(tmp_path / "missing.json") == StrategyState()
     path.write_text("[1]")
     assert load_strategy_state(path) == StrategyState()
 
 
-def test_format_exit_includes_pnl():
-    event = StrategyEvent(START, "exit", "short", 90, ("站上 5/5",), 91, 95, entry_price=100)
-    text = format_strategy_event("TMFL6", "night", event)
-    assert "空單出場" in text and "夜盤" in text and "+10 點" in text
+FITM_SHORT = {"symbol": "FITM", "expiry_date": "202612", "buy_sell": "BSAction.Sell",
+              "price": 100.0, "orig_lots": 2, "tradable_lot": 2}
+FITM_LONG = {**FITM_SHORT, "buy_sell": "BSAction.Buy", "price": 80.0, "orig_lots": 1, "tradable_lot": 1}
+
+
+def test_format_exit_lists_matching_positions_with_pnl():
+    event = StrategyEvent(START, "exit", "short", 90, ("站上 5/5",), 91, 95)
+    text = format_strategy_event("TMFL6", "night", event, [FITM_SHORT, FITM_LONG])
+    assert "⚪️ 空單出場訊號（微台 5K）" in text and "夜盤" in text
+    assert "持倉：FITM 202612 空單 2 口 @ 100｜損益 +10 點" in text
+    assert "@ 80" not in text  # 多單部位不列在空單出場訊息
+
+
+def test_format_entry_and_query_failure():
     entry = StrategyEvent(START, "entry", "long", 100, ("a", "b"), 99, None)
-    assert "做多進場" in format_strategy_event("TMFL6", "day", entry)
-    assert "a；b" in format_strategy_event("TMFL6", "day", entry)
+    text = format_strategy_event("TMFL6", "day", entry, [])
+    assert "🟢 做多進場訊號" in text and "a；b" in text and "持倉：無" in text
+    assert "持倉：查詢失敗" in format_strategy_event("TMFL6", "day", entry, None)
+
+
+def test_position_side_parses_fubon_buy_sell():
+    assert position_side(FITM_LONG) == "long"
+    assert position_side(FITM_SHORT) == "short"
+    assert position_side({"buy_sell": ""}) is None
 
 
 # ── OHLC 狀態相容 ───────────────────────────────────────────────
@@ -343,11 +373,30 @@ def test_runner_kbar_notify_retries_when_telegram_fails(tmp_path):
             return Notifier.ok
 
     with patch.object(runner, "TelegramNotifier", Notifier):
-        runner._notify_kbar_strategy("TMFL6", "day", 5, bars, [], state_file)
+        runner._notify_kbar_strategy("TMFL6", "day", 5, bars, [], [], state_file)
         assert not marker.exists()  # 失敗：不保存，下次重試
         Notifier.ok = True
-        runner._notify_kbar_strategy("TMFL6", "day", 5, bars, [], state_file)
-        assert load_strategy_state(marker).side == "long"
-        runner._notify_kbar_strategy("TMFL6", "day", 5, bars, [], state_file)
+        runner._notify_kbar_strategy("TMFL6", "day", 5, bars, [], [], state_file)
+        assert load_strategy_state(marker).last_bar == bars[-1].time.isoformat()
+        runner._notify_kbar_strategy("TMFL6", "day", 5, bars, [], [], state_file)
 
-    assert len(sent) == 2 and "做多進場" in sent[-1]
+    assert len(sent) == 2 and "做多進場訊號" in sent[-1]
+
+
+def test_runner_treats_unknown_buy_sell_as_query_failure(tmp_path):
+    from unittest.mock import patch
+    from tests.test_mtx_60m_ma_alert import _load_runner
+
+    runner = _load_runner()
+    bars = _flat_bars([100 + i * 2 for i in range(25)] + [140, 160])
+    sent = []
+
+    class Notifier:
+        def send_message(self, message, parse_mode=None):
+            sent.append(message)
+            return True
+
+    odd = {**FITM_LONG, "buy_sell": "?"}
+    with patch.object(runner, "TelegramNotifier", Notifier):
+        runner._notify_kbar_strategy("TMFL6", "day", 5, bars, [], [odd], tmp_path / "5m.json")
+    assert len(sent) == 1 and "持倉：查詢失敗" in sent[0]

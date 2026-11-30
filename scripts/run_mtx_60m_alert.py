@@ -16,11 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import settings
 from src.application.services.mtx_60m_ma_alert import (
     completed_bars,
-    completed_candles,
-    detect_ma5_cross,
     evaluate_ma_alert,
     format_alert,
-    format_ma5_cross_alert,
     held_positions,
     load_candle_state,
     load_last_signal,
@@ -35,6 +32,7 @@ from src.application.services.mtx_kbar_strategy import (
     StrategyParams,
     format_strategy_event,
     load_strategy_state,
+    position_side,
     run_strategy,
     save_strategy_state,
 )
@@ -93,9 +91,9 @@ async def run(
             except Exception as exc:  # 60K 取得失敗時退回只用狀態檔
                 logger.warning("取得 60K 失敗，K 棒策略改用 60K 狀態檔：%s", exc)
 
-        positions = []
-        check_position_cross = interval == 5 and settings.mtx_ma_alert.position_ma5_cross_enabled
-        if check_position_cross:
+        # 持倉決定策略通知類型；None = 查詢失敗（只判斷進場訊號）
+        positions = None
+        if run_kbar:
             try:
                 await client.ensure_futopt_account(settings.mtx_ma_alert.futopt_login_retries)
                 raw_positions = await client.get_futures_positions()
@@ -110,7 +108,7 @@ async def run(
                     len(positions),
                 )
             except Exception as exc:  # 部位查詢失敗不影響均線排列通知
-                logger.warning("查詢期貨部位失敗，略過持倉 MA5 通知：%s", exc)
+                logger.warning("查詢期貨部位失敗，K 棒策略只判斷進場訊號：%s", exc)
 
     # 期貨 intraday API 只回傳當日資料；合併 VM 持久磁碟帶入的跨盤狀態，
     # 才有足夠的 21 根 K 棒可計算 MA20 斜率。
@@ -132,10 +130,7 @@ async def run(
             session=session,
             interval_minutes=60,
         )
-        _notify_kbar_strategy(symbol, session, interval, bars, bars60, state_file)
-
-    if positions:
-        _notify_ma5_cross(symbol, session, interval, rows, positions, state_file)
+        _notify_kbar_strategy(symbol, session, interval, bars, bars60, positions, state_file)
 
     result = evaluate_ma_alert(rows)
     if result is None:
@@ -193,10 +188,11 @@ def _summarize_positions(positions) -> str:
     ) + "]"
 
 
-def _notify_kbar_strategy(symbol, session, interval, bars, bars60, state_file: Path) -> None:
-    """K 棒策略（虛擬部位）：處理新收完的 K 棒，依序發送進場／加碼／出場通知。
+def _notify_kbar_strategy(symbol, session, interval, bars, bars60, positions, state_file: Path) -> None:
+    """K 棒策略通知（與持倉通知合併）。
 
-    任一則發送失敗即不保存狀態，下次排程會重新處理同一批 K 棒。
+    依富邦實際持倉決定發哪一類訊號：空手 → 進場；持多單 → 加碼／出場；持空單 → 出場。
+    positions 為 None 表示查詢失敗，只判斷進場。任一則發送失敗即不保存狀態，下次排程重送。
     """
     cfg = settings.mtx_ma_alert
     params = StrategyParams(
@@ -206,38 +202,27 @@ def _notify_kbar_strategy(symbol, session, interval, bars, bars60, state_file: P
         shadow_confirm_bars=cfg.kbar_shadow_confirm_bars,
         long_red_hold_bars=cfg.kbar_long_red_hold_bars,
     )
+    held_sides = None if positions is None else {
+        side for side in (position_side(p) for p in positions) if side
+    }
+    if positions and not held_sides:
+        logger.warning("無法辨識微台持倉買賣別，K 棒策略只判斷進場訊號")
+        held_sides = None
     path = state_file.with_suffix(state_file.suffix + ".kbar-strategy.json")
     events, new_state = run_strategy(
-        bars, bars60, load_strategy_state(path), params, interval_minutes=interval
+        bars, bars60, load_strategy_state(path), held_sides, params, interval_minutes=interval
     )
     notifier = TelegramNotifier()
     for event in events:
-        message = format_strategy_event(symbol, session, event, interval_minutes=interval)
+        shown = None if held_sides is None else positions
+        message = format_strategy_event(symbol, session, event, shown, interval_minutes=interval)
         if not notifier.send_message(message, parse_mode=None):
             logger.error("K 棒策略通知發送失敗，下次重試：%s %s", event.kind, event.bar_time)
             return
         logger.info("K 棒策略 %s %s 通知成功：%s", event.side, event.kind, event.bar_time)
     if not events:
-        logger.info("K 棒策略無新訊號，虛擬部位：%s", new_state.side or "空手")
+        logger.info("K 棒策略無新訊號，持倉方向：%s", sorted(held_sides) if held_sides is not None else "未知")
     save_strategy_state(path, new_state)
-
-
-def _notify_ma5_cross(symbol, session, interval, rows, positions, state_file: Path) -> None:
-    """持有微台時，K 棒收盤站上／跌破 MA5 發送通知（同一根 K 只發一次）。"""
-    cross = detect_ma5_cross(rows)
-    if cross is None:
-        logger.info("持倉中，%dK 未穿越 MA5", interval)
-        return
-    marker = state_file.with_suffix(state_file.suffix + ".last-ma5-cross")
-    if was_alert_sent(marker, cross.bar_time):
-        logger.info("此 %dK MA5 穿越已通知，略過：%s", interval, cross.bar_time)
-        return
-    message = format_ma5_cross_alert(symbol, session, cross, positions, interval_minutes=interval)
-    if TelegramNotifier().send_message(message, parse_mode=None):
-        mark_alert_sent(marker, cross.bar_time)
-        logger.info("持倉 MA5 %s 通知發送成功：%s", cross.direction, cross.bar_time)
-    else:
-        logger.error("持倉 MA5 通知發送失敗")
 
 
 def main() -> int:

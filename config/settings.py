@@ -1344,11 +1344,6 @@ class MTXMAAlertSettings(BaseSettings):
         description="這些 K 棒週期（分鐘）只在多排／空排「剛成立或轉向」時通知，避免每根 K 重複發送；"
                     "其餘週期（如 60K）每根成立都通知",
     )
-    position_ma5_cross_enabled: bool = Field(
-        default=True,
-        validation_alias=AliasChoices("MTX_MA_ALERT_POSITION_MA5_CROSS_ENABLED"),
-        description="持有微台部位時，5K 收盤站上／跌破 5K 的 MA5 即發 Telegram 通知",
-    )
     futopt_login_retries: int = Field(
         default=3,
         validation_alias=AliasChoices("MTX_MA_ALERT_FUTOPT_LOGIN_RETRIES"),
@@ -1362,7 +1357,7 @@ class MTXMAAlertSettings(BaseSettings):
     kbar_strategy_enabled: bool = Field(
         default=True,
         validation_alias=AliasChoices("MTX_KBAR_STRATEGY_ENABLED"),
-        description="5K 排程同時執行 K 棒策略（虛擬部位進出場／加碼）並發 Telegram",
+        description="5K 排程執行 K 棒策略並發 Telegram（依富邦實際持倉：空手發進場、持倉發加碼／出場）",
     )
     kbar_long_red_min_body_pts: float = Field(
         default=500.0,

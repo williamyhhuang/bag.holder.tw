@@ -1317,8 +1317,8 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
 |--------------|----------------|---------|
 | `mtx-60m-alert@day.service` | 週一至五 09:46–12:46 每小時、13:31 | 日盤已完成 60K 均線通知 |
 | `mtx-60m-alert@night.service` | 週一至五 16:01–翌日 05:01 每小時 | 夜盤已完成 60K 均線通知 |
-| `mtx-5m-alert@day.service` | 週一至五 08:50–13:45 每 5 分鐘（K 收完後 20 秒） | 日盤 5K 多空排列轉變通知 |
-| `mtx-5m-alert@night.service` | 週一至五 15:05–翌日 05:00 每 5 分鐘 | 夜盤 5K 多空排列轉變通知 |
+| `mtx-5m-alert@day.service` | 週一至五 08:50–13:45 每 5 分鐘（K 收完後 20 秒） | 日盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
+| `mtx-5m-alert@night.service` | 週一至五 15:05–翌日 05:00 每 5 分鐘 | 夜盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
 
 架構重點（`terraform/deployable/gce.tf` + `mtx-trader-startup.sh`）：
 
@@ -1338,39 +1338,47 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
   python scripts/run_mtx_60m_alert.py --session day --interval 5    # 5K
   python scripts/run_mtx_60m_alert.py --session night               # 60K（預設）
   ```
-- **持倉 5K MA5 通知**：5K 任務會查詢富邦期貨部位，持有微台（商品代號含 `MTX_MA_ALERT_POSITION_SYMBOL_KEYWORDS`，預設 `["FITM", "TMF"]`；富邦帳務 API 的微台代號為 `FITM`）時：
-  - 5K 收盤**站上** MA5（上一根收盤 ≤ MA5、本根收盤 > MA5）→ `🔼 微台 5K 站上 MA5（持倉通知）`
-  - 5K 收盤**跌破** MA5（上一根收盤 ≥ MA5、本根收盤 < MA5）→ `🔽 微台 5K 跌破 MA5（持倉通知）`
-  - 訊息附持倉明細（代號、月份、多/空單、口數、成本）；同一根 K 只通知一次；部位查詢失敗不影響排列通知
-  - 關閉：`MTX_MA_ALERT_POSITION_MA5_CROSS_ENABLED=false`
-  - 富邦登入偶爾只回傳證券帳號：缺期貨帳號時自動重新登入（`MTX_MA_ALERT_FUTOPT_LOGIN_RETRIES`，預設 3 次）
-  - 每次執行都記錄部位摘要 log：`期貨部位 N 筆 [商品/買賣/可交易口數/原始口數]，符合微台持倉 M 筆`
-- **5K K 棒策略（虛擬部位）**：5K 任務同時跑一套進出場策略，程式自己記錄虛擬部位（與實際下單、富邦持倉無關），日夜盤皆執行。
+- **5K K 棒策略＋持倉通知**（原「持倉 5K MA5 通知」已併入）：5K 任務每根 K 查詢富邦期貨部位
+  （商品代號含 `MTX_MA_ALERT_POSITION_SYMBOL_KEYWORDS`，預設 `["FITM", "TMF"]`；富邦帳務 API 的微台代號為 `FITM`），
+  **依實際持倉決定發哪一類訊號**，日夜盤皆執行：
+
+  | 目前持倉 | 發送的訊號 |
+  |---|---|
+  | 空手 | 做多／做空**進場訊號** |
+  | 持有多單 | **多單出場訊號**（優先）或**多單加碼訊號** |
+  | 持有空單 | **空單出場訊號** |
+  | 查詢失敗／買賣別無法辨識 | 只判斷進場訊號，訊息註明「持倉：查詢失敗」 |
+
   記號：`5/5` = 5K 的 MA5、`5/20` = 5K 的 MA20、`60/5` = 60K 的 MA5；「站上」= 上一根收盤 ≤ 均線且本根收盤 > 均線。
-  | 類型 | 條件 |
+
+  | 訊號 | 條件 |
   |---|---|
   | 做多進場 | ① 5K 或 60K 三線多排＋站上 5/5　② 跌破前 20 根最低點並收下引線（下引線 ≥ 振幅 50%），5 根內站上 5/5　③ **60K** 長紅（實體 > 500 點）收完後，5K 低點未跌破其低點、且 5K 收盤站上其高點（5 根 60K 內有效） |
-  | 多單加碼 | 持有多單且尚未加碼時站上 5/20 |
+  | 多單加碼 | 站上 5/20 |
   | 多單出場 | 跌破 5/5，或 5/5 與 60/5 同時下彎 |
   | 做空進場 | ① 5K 或 60K 三線空排＋跌破 5/5　② 最近一根已完成 60K 為長紅時，5K 收盤跌破其低點 |
   | 空單出場 | 站上 5/5，或紅 K 實體吞噬前根黑 K（本根開盤 ≤ 前根收盤、本根收盤 ≥ 前根開盤） |
 
-  - 空手時才進場；同一根 K 先判斷出場，出場後可反向進場；多空進場條件同時成立時不進場
+  - 多空進場條件同時成立時不通知；同一根 K 只處理一次
   - 訊息範例：
     ```
-    🟢 做多進場（微台 5K 策略・虛擬部位）
+    ⚪️ 多單出場訊號（微台 5K）
     商品：TMFL6｜日盤
     K棒：2026-12-01 10:05｜收盤：23150
-    MA5：23120.40｜MA20：23080.15
-    條件：三線多排（5K/60K）＋站上 5/5
+    MA5：23180.40｜MA20：23080.15
+    條件：跌破 5/5
+    持倉：FITM 202612 多單 2 口 @ 23000｜損益 +150 點
     ```
-    出場訊息另附進場價與損益點數
-  - 狀態檔：`<5K 狀態檔>.kbar-strategy.json`（VM 為 `/var/lib/mtx/state/5m-bars.json.kbar-strategy.json`），刪除即重置為空手；
-    Telegram 發送失敗時不保存狀態，下次排程重送；首次執行只判斷最新一根 K
+    進場訊號的持倉欄顯示「無」
+  - 型態狀態檔：`<5K 狀態檔>.kbar-strategy.json`（VM 為 `/var/lib/mtx/state/5m-bars.json.kbar-strategy.json`），
+    只記錄已處理到哪根 K 與待確認型態（破底下引線、60K 長紅）；Telegram 發送失敗時不保存，下次排程重送；首次執行只判斷最新一根 K
   - 60K 均線：5K 任務額外抓 60K，並合併 60K 任務的狀態檔（`--sixty-state-file`，entrypoint 讀 `MTX_60M_STATE_FILE`）
-  - 分 K 狀態檔改存 OHLC（舊檔只有收盤價時，開高低以收盤價補齊，自動相容）
-  - 參數（`config/settings.py` 的 `MTXMAAlertSettings`）：`MTX_KBAR_STRATEGY_ENABLED`（預設 true）、`MTX_KBAR_LONG_RED_MIN_BODY_PTS`（500）、
-    `MTX_KBAR_RANGE_LOW_LOOKBACK`（20）、`MTX_KBAR_LOWER_SHADOW_MIN_RATIO`（0.5）、`MTX_KBAR_SHADOW_CONFIRM_BARS`（5）、`MTX_KBAR_LONG_RED_HOLD_BARS`（5，單位為 60K 根數）
+  - 分 K 狀態檔存 OHLC（舊檔只有收盤價時，開高低以收盤價補齊，自動相容）
+  - 參數（`config/settings.py` 的 `MTXMAAlertSettings`）：`MTX_KBAR_STRATEGY_ENABLED`（預設 true；關閉後也不查持倉）、
+    `MTX_KBAR_LONG_RED_MIN_BODY_PTS`（500）、`MTX_KBAR_RANGE_LOW_LOOKBACK`（20）、`MTX_KBAR_LOWER_SHADOW_MIN_RATIO`（0.5）、
+    `MTX_KBAR_SHADOW_CONFIRM_BARS`（5）、`MTX_KBAR_LONG_RED_HOLD_BARS`（5，單位為 60K 根數）
+  - 富邦登入偶爾只回傳證券帳號：缺期貨帳號時自動重新登入（`MTX_MA_ALERT_FUTOPT_LOGIN_RETRIES`，預設 3 次）
+  - 每次執行都記錄部位摘要 log：`期貨部位 N 筆 [商品/買賣/可交易口數/原始口數]，符合微台持倉 M 筆`
   - 本機執行：`python scripts/run_mtx_60m_alert.py --session day --interval 5 --sixty-state-file /tmp/mtx-60m-bars.json`
 - **任務排隊**：launcher（`launch-ma-alert.sh <session> <interval>`）以 `flock` 讓 5K 與 60K 依序執行，避免同一富邦帳號並行登入
 - **Spot 搶占自救**：Cloud Scheduler 每 10 分鐘冪等呼叫 `instances.start`（對已 RUNNING 的 VM 回 400 屬預期）；
@@ -1457,6 +1465,16 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.47.0 - 2026-11-30
+
+**K 棒策略改用富邦實際持倉，並與持倉通知合併**
+
+- 移除虛擬部位：空手發進場訊號、持多單發加碼／出場訊號、持空單發出場訊號；持倉查詢失敗時只判斷進場
+- 原「持倉 5K 站上／跌破 MA5」通知併入策略：持多單跌破 5/5、持空單站上 5/5 即為出場訊號；
+  持多單站上 MA5、持空單跌破 MA5 不再單獨通知
+- 出場／加碼訊息附對應方向的持倉明細與未實現損益點數
+- 移除 `MTX_MA_ALERT_POSITION_MA5_CROSS_ENABLED`（改由 `MTX_KBAR_STRATEGY_ENABLED` 控制）；舊狀態檔的虛擬部位欄位自動忽略
 
 ### v5.46.1 - 2026-11-30
 
