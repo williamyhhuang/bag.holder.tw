@@ -132,36 +132,56 @@ def test_range_low_shadow_expires_after_confirm_bars():
     assert events == []
 
 
-def test_long_red_hold_then_break_high_enters_long():
+
+
+
+
+
+
+def _red60(hours_before=1, o=1000, h=1610, low=990, c=1600):
+    """5K 第一根開始前 hours_before 小時起算的 60K 長紅（已收完）。"""
+    return Bar(START - timedelta(hours=hours_before), o, h, low, c)
+
+
+def test_60k_long_red_hold_then_5k_break_high_enters_long():
     bars = _flat_bars(_choppy(22, 1000))
-    bars.append(_bar(22, 1000, 1610, 990, 1600))  # 長紅（此根本身可能觸發 L1，故從下一根開始）
-    bars.append(_bar(23, 1600, 1605, 1400, 1450))  # 低點未破
-    bars.append(_bar(24, 1450, 1650, 1440, 1620))  # 站上長紅高點
-    state = StrategyState(
-        last_bar=bars[22].time.isoformat(),
-        long_red_bar=bars[22].time.isoformat(), long_red_high=1610, long_red_low=990,
-    )
-    events, state = run_strategy(bars, [], state, PARAMS)
+    bars.append(_bar(22, 1001, 1625, 1000, 1620))  # 5K 站上 60K 長紅高點
+    events, state = _run_last(bars, bars60=[_red60()])
     assert [(e.kind, e.side) for e in events] == [("entry", "long")]
-    assert any("長紅 K 低點 990 守住" in r for r in events[0].reasons)
+    assert any("60K 長紅低點 990 守住＋站上高點 1610" in r for r in events[0].reasons)
     assert state.long_red_bar is None
 
 
-def test_long_red_bar_is_tracked_for_later_bars():
-    bars = _flat_bars(_choppy(22, 1000))
-    bars.append(_bar(22, 1000, 1610, 990, 1600))
-    _, state = _run_last(bars, StrategyState(side="short", entry_price=2000))
+def test_60k_long_red_is_tracked_until_triggered():
+    bars = _flat_bars(_choppy(23, 1000))
+    _, state = _run_last(bars, bars60=[_red60()])
     assert state.long_red_low == 990 and state.long_red_high == 1610
+    assert state.long_red_bar == _red60().time.isoformat()
 
 
-def test_long_red_invalidated_when_low_broken():
-    bars = _flat_bars([1000] * 22)
-    bars.append(_bar(22, 1000, 1610, 990, 1600))
-    bars.append(_bar(23, 1600, 1605, 980, 1000))  # 跌破長紅低點 → 失效（也會觸發做空）
-    bars.append(_bar(24, 1000, 1650, 1000, 1620))
+def test_5k_bar_does_not_count_as_long_red():
+    bars = _flat_bars(_choppy(22, 1000))
+    bars.append(_bar(22, 1000, 1610, 990, 1600))  # 5K 長紅不再列入型態
+    _, state = _run_last(bars, StrategyState(side="short", entry_price=2000))
+    assert state.long_red_bar is None
+
+
+def test_60k_long_red_invalidated_when_5k_low_broken():
+    bars = _flat_bars(_choppy(22, 1000))
+    bars.append(_bar(22, 1000, 1001, 980, 1000))   # 跌破 60K 長紅低點 → 失效
+    bars.append(_bar(23, 1000, 1650, 1000, 1620))
     state = StrategyState(last_bar=bars[21].time.isoformat())
-    events, _ = run_strategy(bars, [], state, PARAMS)
-    assert not any(any("長紅 K 低點" in r for r in e.reasons) for e in events)
+    events, state = run_strategy(bars, [_red60()], state, PARAMS)
+    assert not any(any("60K 長紅低點" in r for r in e.reasons) for e in events)
+
+
+def test_60k_long_red_expires_after_hold_bars():
+    later = [Bar(START - timedelta(hours=h), 1000, 1001, 999, 1000) for h in range(7, 0, -1)]
+    bars = _flat_bars(_choppy(22, 1000))
+    bars.append(_bar(22, 1001, 1625, 1000, 1620))
+    events, state = _run_last(bars, bars60=[_red60(hours_before=8), *later])
+    assert not any(any("60K 長紅低點" in r for r in e.reasons) for e in events)
+    assert state.long_red_bar is None
 
 
 def test_add_on_when_long_and_cross_ma20():
@@ -212,14 +232,23 @@ def test_short_entry_on_bear_alignment_and_ma5_cross_down():
     assert state.side == "short"
 
 
-def test_short_entry_on_break_of_previous_long_red_low():
-    bars = _flat_bars([1000] * 22)
-    bars.append(_bar(22, 1000, 1610, 990, 1600))
-    bars.append(_bar(23, 1600, 1605, 980, 985))
-    events, state = _run_last(bars)
+
+
+def test_short_entry_on_5k_break_of_previous_60k_long_red_low():
+    bars = _flat_bars(_choppy(22, 1000))
+    bars.append(_bar(22, 1000, 1001, 980, 985))
+    events, state = _run_last(bars, bars60=[_red60()])
     assert events[0].side == "short"
-    assert "跌破前根長紅 K 低點 990" in events[0].reasons
+    assert "跌破前根 60K 長紅低點 990" in events[0].reasons
     assert state.side == "short"
+
+
+def test_short_needs_cross_of_60k_long_red_low():
+    # 上一根 5K 已在低點下方 → 不重複觸發
+    bars = _flat_bars(_choppy(21, 1000) + [985])
+    bars.append(_bar(22, 985, 986, 980, 984))
+    events, _ = _run_last(bars, bars60=[_red60()])
+    assert not any("60K 長紅" in r for e in events for r in e.reasons)
 
 
 def test_short_exit_on_bullish_engulfing():

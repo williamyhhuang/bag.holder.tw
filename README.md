@@ -1349,10 +1349,10 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
   記號：`5/5` = 5K 的 MA5、`5/20` = 5K 的 MA20、`60/5` = 60K 的 MA5；「站上」= 上一根收盤 ≤ 均線且本根收盤 > 均線。
   | 類型 | 條件 |
   |---|---|
-  | 做多進場 | ① 5K 或 60K 三線多排＋站上 5/5　② 跌破前 20 根最低點並收下引線（下引線 ≥ 振幅 50%），5 根內站上 5/5　③ 長紅 K（實體 > 500 點）後低點未破，收盤站上長紅高點 |
+  | 做多進場 | ① 5K 或 60K 三線多排＋站上 5/5　② 跌破前 20 根最低點並收下引線（下引線 ≥ 振幅 50%），5 根內站上 5/5　③ **60K** 長紅（實體 > 500 點）收完後，5K 低點未跌破其低點、且 5K 收盤站上其高點（5 根 60K 內有效） |
   | 多單加碼 | 持有多單且尚未加碼時站上 5/20 |
   | 多單出場 | 跌破 5/5，或 5/5 與 60/5 同時下彎 |
-  | 做空進場 | ① 5K 或 60K 三線空排＋跌破 5/5　② 收盤跌破前一根長紅 K 低點 |
+  | 做空進場 | ① 5K 或 60K 三線空排＋跌破 5/5　② 最近一根已完成 60K 為長紅時，5K 收盤跌破其低點 |
   | 空單出場 | 站上 5/5，或紅 K 實體吞噬前根黑 K（本根開盤 ≤ 前根收盤、本根收盤 ≥ 前根開盤） |
 
   - 空手時才進場；同一根 K 先判斷出場，出場後可反向進場；多空進場條件同時成立時不進場
@@ -1370,7 +1370,7 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
   - 60K 均線：5K 任務額外抓 60K，並合併 60K 任務的狀態檔（`--sixty-state-file`，entrypoint 讀 `MTX_60M_STATE_FILE`）
   - 分 K 狀態檔改存 OHLC（舊檔只有收盤價時，開高低以收盤價補齊，自動相容）
   - 參數（`config/settings.py` 的 `MTXMAAlertSettings`）：`MTX_KBAR_STRATEGY_ENABLED`（預設 true）、`MTX_KBAR_LONG_RED_MIN_BODY_PTS`（500）、
-    `MTX_KBAR_RANGE_LOW_LOOKBACK`（20）、`MTX_KBAR_LOWER_SHADOW_MIN_RATIO`（0.5）、`MTX_KBAR_SHADOW_CONFIRM_BARS`（5）、`MTX_KBAR_LONG_RED_HOLD_BARS`（20）
+    `MTX_KBAR_RANGE_LOW_LOOKBACK`（20）、`MTX_KBAR_LOWER_SHADOW_MIN_RATIO`（0.5）、`MTX_KBAR_SHADOW_CONFIRM_BARS`（5）、`MTX_KBAR_LONG_RED_HOLD_BARS`（5，單位為 60K 根數）
   - 本機執行：`python scripts/run_mtx_60m_alert.py --session day --interval 5 --sixty-state-file /tmp/mtx-60m-bars.json`
 - **任務排隊**：launcher（`launch-ma-alert.sh <session> <interval>`）以 `flock` 讓 5K 與 60K 依序執行，避免同一富邦帳號並行登入
 - **Spot 搶占自救**：Cloud Scheduler 每 10 分鐘冪等呼叫 `instances.start`（對已 RUNNING 的 VM 回 400 屬預期）；
@@ -1457,6 +1457,13 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.46.1 - 2026-11-30
+
+**K 棒策略的長紅棒改以 60K 判斷**
+
+- 長紅棒（實體 > 500 點）改看 60K：做多③為 60K 長紅收完後 5K 守住低點並站上高點；做空②為 5K 收盤跌破最近一根 60K 長紅低點
+- `MTX_KBAR_LONG_RED_HOLD_BARS` 改以 60K 根數計算，預設 5；同一根 60K 長紅失效後不會重新登記
 
 ### v5.46.0 - 2026-11-30
 

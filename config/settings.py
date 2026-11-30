@@ -1367,7 +1367,7 @@ class MTXMAAlertSettings(BaseSettings):
     kbar_long_red_min_body_pts: float = Field(
         default=500.0,
         validation_alias=AliasChoices("MTX_KBAR_LONG_RED_MIN_BODY_PTS"),
-        description="長紅棒定義：收盤 - 開盤 > 此點數",
+        description="長紅棒定義（60K）：收盤 - 開盤 > 此點數",
     )
     kbar_range_low_lookback: int = Field(
         default=20,
@@ -1385,9 +1385,9 @@ class MTXMAAlertSettings(BaseSettings):
         description="破底下引線後 M 根內（含當根）站上 5/5 才進場",
     )
     kbar_long_red_hold_bars: int = Field(
-        default=20,
+        default=5,
         validation_alias=AliasChoices("MTX_KBAR_LONG_RED_HOLD_BARS"),
-        description="長紅棒低點守住型態的有效根數，超過即失效",
+        description="60K 長紅棒低點守住型態的有效根數（60K 根數），超過即失效",
     )
 
     model_config = {

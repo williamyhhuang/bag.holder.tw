@@ -7,13 +7,14 @@
   L1 三線多排（5K 或 60K 任一符合 MA5>=MA10>=MA20 且斜率皆正）＋ 站上 5/5
   L2 區間低破底拉回收下引線：最低價跌破前 N 根最低點，且下引線 >= 振幅 X%，
      之後 M 根內（含當根）收盤站上 5/5
-  L3 長紅棒（實體 > 門檻點數）之後低點未被跌破，且收盤站上長紅高點
+  L3 60K 長紅棒（實體 > 門檻點數）收完後，5K 低點未跌破其低點，且 5K 收盤站上其高點
+     （超過 N 根 60K 未觸發即失效）
 做多加碼：持有多單且尚未加碼時，站上 5/20
 做多出場：跌破 5/5，或 5/5 與 60/5 同時下彎（斜率 < 0）
 
 做空進場（空手時）：
   S1 三線空排（5K 或 60K 任一）＋ 跌破 5/5
-  S2 收盤跌破前一根長紅 K 的低點
+  S2 最近一根已完成 60K 為長紅時，5K 收盤跌破其低點（上一根 5K 收盤仍在低點之上）
 做空出場：站上 5/5，或紅 K 實體吞噬前根黑 K
 
 同一根 K 先判斷出場，出場後可依同根條件反向進場。
@@ -37,7 +38,7 @@ class StrategyParams:
     range_low_lookback: int = 20
     lower_shadow_min_ratio: float = 0.5
     shadow_confirm_bars: int = 5
-    long_red_hold_bars: int = 20
+    long_red_hold_bars: int = 5  # 60K 根數
 
 
 @dataclass
@@ -51,10 +52,12 @@ class StrategyState:
     last_bar: Optional[str] = None
     # L2：最近一根破底下引線 K 的時間
     shadow_bar: Optional[str] = None
-    # L3：最近一根仍有效（低點未破）的長紅 K
+    # L3：最近一根仍有效（低點未破）的 60K 長紅 K
     long_red_bar: Optional[str] = None
     long_red_high: Optional[float] = None
     long_red_low: Optional[float] = None
+    # 已登記過的最新 60K 長紅時間（失效後不重複登記同一根）
+    long_red_seen: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -124,8 +127,10 @@ def is_range_low_shadow(bars: Sequence[Bar], i: int, params: StrategyParams) -> 
     return bar.close > range_low and lower_shadow / span >= params.lower_shadow_min_ratio
 
 
-def _sixty_context(bars60: Sequence[Bar], bar5_end: datetime) -> tuple[Optional[str], Optional[float]]:
-    """回傳 5K 收完當下可得的 60K（排列訊號, MA5 斜率）。"""
+def _sixty_context(
+    bars60: Sequence[Bar], bar5_end: datetime
+) -> tuple[Optional[str], Optional[float], list[Bar]]:
+    """回傳 5K 收完當下可得的 60K（排列訊號, MA5 斜率, 已完成 60K）。"""
     available = [b for b in bars60 if b.time + timedelta(minutes=60) <= bar5_end]
     # 日盤最後一根 60K（13:00）於 13:30 收完
     available += [
@@ -135,11 +140,11 @@ def _sixty_context(bars60: Sequence[Bar], bar5_end: datetime) -> tuple[Optional[
     ]
     available.sort(key=lambda b: b.time)
     if not available:
-        return None, None
+        return None, None, []
     result = evaluate_ma_alert([(b.time, b.close) for b in available])
     closes = np.asarray([b.close for b in available], dtype=float)
     slope = _slope(closes, 5, len(closes) - 1) if len(closes) >= 6 else None
-    return (result.signal if result else None), slope
+    return (result.signal if result else None), slope, available
 
 
 def _step(
@@ -160,7 +165,7 @@ def _step(
     slope5 = _slope(closes, 5, i)
     align5 = evaluate_ma_alert([(b.time, b.close) for b in bars[max(0, i - 20):i + 1]])
     align5_signal = align5.signal if align5 else None
-    align60_signal, slope60 = _sixty_context(bars60, bar.time + timedelta(minutes=interval_minutes))
+    align60_signal, slope60, done60 = _sixty_context(bars60, bar.time + timedelta(minutes=interval_minutes))
     events: list[StrategyEvent] = []
 
     def emit(kind: str, side: str, reasons: list[str], entry_price: Optional[float] = None) -> None:
@@ -172,9 +177,19 @@ def _step(
     # ── 更新待確認型態 ──────────────────────────────────────────────
     if is_range_low_shadow(bars, i, params):
         state.shadow_bar = bar.time.isoformat()
-    if state.long_red_bar is not None:
-        red_time = _parse_time(state.long_red_bar)
-        age = sum(1 for b in bars[:i + 1] if red_time is not None and b.time > red_time)
+    last60 = done60[-1] if done60 else None
+    seen = _parse_time(state.long_red_seen) if state.long_red_seen else None
+    if (
+        last60 is not None
+        and is_long_red(last60, params.long_red_min_body_pts)
+        and (seen is None or last60.time > seen)
+    ):
+        # 新收完的 60K 長紅：成為 L3 觀察對象
+        state.long_red_bar = state.long_red_seen = last60.time.isoformat()
+        state.long_red_high, state.long_red_low = last60.high, last60.low
+    red_time = _parse_time(state.long_red_bar) if state.long_red_bar else None
+    if red_time is not None:
+        age = sum(1 for b in done60 if b.time > red_time)
         if bar.low < (state.long_red_low or 0) or age > params.long_red_hold_bars:
             state.long_red_bar = state.long_red_high = state.long_red_low = None
 
@@ -216,21 +231,21 @@ def _step(
             age = sum(1 for b in bars[:i + 1] if shadow_time is not None and b.time > shadow_time)
             if age <= params.shadow_confirm_bars:
                 long_reasons.append("區間低破底收下引線＋站上 5/5")
-        if (
-            state.long_red_bar is not None
-            and state.long_red_bar != bar.time.isoformat()
-            and bar.close > (state.long_red_high or float("inf"))
-        ):
+        if state.long_red_bar is not None and bar.close > (state.long_red_high or float("inf")):
             long_reasons.append(
-                f"長紅 K 低點 {state.long_red_low:.0f} 守住＋站上高點 {state.long_red_high:.0f}"
+                f"60K 長紅低點 {state.long_red_low:.0f} 守住＋站上高點 {state.long_red_high:.0f}"
             )
 
         short_reasons = []
         bear_frames = [n for n, s in (("5K", align5_signal), ("60K", align60_signal)) if s == "short"]
         if cross5 == "down" and bear_frames:
             short_reasons.append(f"三線空排（{'/'.join(bear_frames)}）＋跌破 5/5")
-        if is_long_red(prev, params.long_red_min_body_pts) and bar.close < prev.low:
-            short_reasons.append(f"跌破前根長紅 K 低點 {prev.low:.0f}")
+        if (
+            last60 is not None
+            and is_long_red(last60, params.long_red_min_body_pts)
+            and prev.close >= last60.low > bar.close
+        ):
+            short_reasons.append(f"跌破前根 60K 長紅低點 {last60.low:.0f}")
 
         # 多空同時成立時互相矛盾，不進場
         if long_reasons and not short_reasons:
@@ -243,11 +258,6 @@ def _step(
             emit("entry", "short", short_reasons)
             state.side, state.entry_price = "short", bar.close
             state.entry_time, state.added = bar.time.isoformat(), False
-
-    # 本根為長紅：成為新的 L3 觀察對象（下一根起判斷）
-    if is_long_red(bar, params.long_red_min_body_pts):
-        state.long_red_bar = bar.time.isoformat()
-        state.long_red_high, state.long_red_low = bar.high, bar.low
 
     return events
 
