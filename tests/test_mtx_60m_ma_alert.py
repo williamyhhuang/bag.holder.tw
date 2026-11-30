@@ -306,6 +306,8 @@ def _run_5m(runner, tmp_path, closes, now, sent, positions=None):
             return [{"symbol": "TMFV6", "end_date": "2026-12-31"}]
 
         async def get_futures_candles(self, symbol, timeframe, session):
+            if timeframe == "60":  # 5K K 棒策略讀 60K
+                return []
             assert timeframe == "5"
             return candles
 

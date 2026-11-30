@@ -1345,6 +1345,33 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
   - 關閉：`MTX_MA_ALERT_POSITION_MA5_CROSS_ENABLED=false`
   - 富邦登入偶爾只回傳證券帳號：缺期貨帳號時自動重新登入（`MTX_MA_ALERT_FUTOPT_LOGIN_RETRIES`，預設 3 次）
   - 每次執行都記錄部位摘要 log：`期貨部位 N 筆 [商品/買賣/可交易口數/原始口數]，符合微台持倉 M 筆`
+- **5K K 棒策略（虛擬部位）**：5K 任務同時跑一套進出場策略，程式自己記錄虛擬部位（與實際下單、富邦持倉無關），日夜盤皆執行。
+  記號：`5/5` = 5K 的 MA5、`5/20` = 5K 的 MA20、`60/5` = 60K 的 MA5；「站上」= 上一根收盤 ≤ 均線且本根收盤 > 均線。
+  | 類型 | 條件 |
+  |---|---|
+  | 做多進場 | ① 5K 或 60K 三線多排＋站上 5/5　② 跌破前 20 根最低點並收下引線（下引線 ≥ 振幅 50%），5 根內站上 5/5　③ 長紅 K（實體 > 500 點）後低點未破，收盤站上長紅高點 |
+  | 多單加碼 | 持有多單且尚未加碼時站上 5/20 |
+  | 多單出場 | 跌破 5/5，或 5/5 與 60/5 同時下彎 |
+  | 做空進場 | ① 5K 或 60K 三線空排＋跌破 5/5　② 收盤跌破前一根長紅 K 低點 |
+  | 空單出場 | 站上 5/5，或紅 K 實體吞噬前根黑 K（本根開盤 ≤ 前根收盤、本根收盤 ≥ 前根開盤） |
+
+  - 空手時才進場；同一根 K 先判斷出場，出場後可反向進場；多空進場條件同時成立時不進場
+  - 訊息範例：
+    ```
+    🟢 做多進場（微台 5K 策略・虛擬部位）
+    商品：TMFL6｜日盤
+    K棒：2026-12-01 10:05｜收盤：23150
+    MA5：23120.40｜MA20：23080.15
+    條件：三線多排（5K/60K）＋站上 5/5
+    ```
+    出場訊息另附進場價與損益點數
+  - 狀態檔：`<5K 狀態檔>.kbar-strategy.json`（VM 為 `/var/lib/mtx/state/5m-bars.json.kbar-strategy.json`），刪除即重置為空手；
+    Telegram 發送失敗時不保存狀態，下次排程重送；首次執行只判斷最新一根 K
+  - 60K 均線：5K 任務額外抓 60K，並合併 60K 任務的狀態檔（`--sixty-state-file`，entrypoint 讀 `MTX_60M_STATE_FILE`）
+  - 分 K 狀態檔改存 OHLC（舊檔只有收盤價時，開高低以收盤價補齊，自動相容）
+  - 參數（`config/settings.py` 的 `MTXMAAlertSettings`）：`MTX_KBAR_STRATEGY_ENABLED`（預設 true）、`MTX_KBAR_LONG_RED_MIN_BODY_PTS`（500）、
+    `MTX_KBAR_RANGE_LOW_LOOKBACK`（20）、`MTX_KBAR_LOWER_SHADOW_MIN_RATIO`（0.5）、`MTX_KBAR_SHADOW_CONFIRM_BARS`（5）、`MTX_KBAR_LONG_RED_HOLD_BARS`（20）
+  - 本機執行：`python scripts/run_mtx_60m_alert.py --session day --interval 5 --sixty-state-file /tmp/mtx-60m-bars.json`
 - **任務排隊**：launcher（`launch-ma-alert.sh <session> <interval>`）以 `flock` 讓 5K 與 60K 依序執行，避免同一富邦帳號並行登入
 - **Spot 搶占自救**：Cloud Scheduler 每 10 分鐘冪等呼叫 `instances.start`（對已 RUNNING 的 VM 回 400 屬預期）；
   Persistent systemd timer 會在重開機後補跑尚未執行的最新一次檢查
@@ -1430,6 +1457,16 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.46.0 - 2026-11-30
+
+**新增微台 5K K 棒策略 Telegram 通知（虛擬部位）**
+
+- 新模組 `src/application/services/mtx_kbar_strategy.py`：三線多空排＋5/5 穿越、區間低破底收下引線、長紅 K 守住／跌破、
+  站上 5/20 加碼、5/5 與 60/5 下彎、紅 K 實體吞噬等規則，以虛擬部位追蹤進場／加碼／出場
+- 5K 任務另抓 60K 供 60K 三線排列與 60/5 斜率判斷；分 K 狀態檔改存 OHLC（向下相容）
+- 新設定 `MTX_KBAR_*`（長紅門檻預設 500 點）；entrypoint 新增 `--sixty-state-file`，不需改 Terraform / systemd
+- 新增單元測試 `tests/test_mtx_kbar_strategy.py`
 
 ### v5.45.1 - 2026-11-16
 

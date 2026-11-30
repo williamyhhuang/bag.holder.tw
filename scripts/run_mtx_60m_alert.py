@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config.settings import settings
 from src.application.services.mtx_60m_ma_alert import (
+    completed_bars,
     completed_candles,
     detect_ma5_cross,
     evaluate_ma_alert,
@@ -29,6 +30,13 @@ from src.application.services.mtx_60m_ma_alert import (
     select_near_month_symbol,
     signal_changed,
     was_alert_sent,
+)
+from src.application.services.mtx_kbar_strategy import (
+    StrategyParams,
+    format_strategy_event,
+    load_strategy_state,
+    run_strategy,
+    save_strategy_state,
 )
 from src.infrastructure.market_data.fubon_client import FubonClient, get_near_month_symbol
 from src.infrastructure.notification.telegram_notifier import TelegramNotifier
@@ -50,7 +58,12 @@ def _build_client() -> FubonClient:
     )
 
 
-async def run(session: str, state_file: Path, interval: int = 60) -> int:
+async def run(
+    session: str,
+    state_file: Path,
+    interval: int = 60,
+    sixty_state_file: Path | None = None,
+) -> int:
     now = datetime.now(_TW)
     api_session = "afterhours" if session == "night" else None
     ticker_session = "AFTERHOURS" if session == "night" else "REGULAR"
@@ -72,6 +85,13 @@ async def run(session: str, state_file: Path, interval: int = 60) -> int:
             symbol = get_near_month_symbol("TMF", as_of=now.date())
             logger.warning("有效合約清單無可用資料，改用日期推算微台近月：%s", symbol)
         candles = await client.get_futures_candles(symbol, str(interval), api_session)
+        run_kbar = interval == 5 and settings.mtx_ma_alert.kbar_strategy_enabled
+        candles60 = []
+        if run_kbar:
+            try:
+                candles60 = await client.get_futures_candles(symbol, "60", api_session)
+            except Exception as exc:  # 60K 取得失敗時退回只用狀態檔
+                logger.warning("取得 60K 失敗，K 棒策略改用 60K 狀態檔：%s", exc)
 
         positions = []
         check_position_cross = interval == 5 and settings.mtx_ma_alert.position_ma5_cross_enabled
@@ -95,13 +115,24 @@ async def run(session: str, state_file: Path, interval: int = 60) -> int:
     # 期貨 intraday API 只回傳當日資料；合併 VM 持久磁碟帶入的跨盤狀態，
     # 才有足夠的 21 根 K 棒可計算 MA20 斜率。
     state = load_candle_state(state_file)
-    rows = completed_candles(
+    bars = completed_bars(
         [*state, *candles],
         now=now,
         session=session,
         interval_minutes=interval,
     )
-    save_candle_state(state_file, rows)
+    save_candle_state(state_file, bars)
+    rows = [(bar.time, bar.close) for bar in bars]
+
+    if run_kbar:
+        sixty_path = sixty_state_file or Path("/tmp/mtx-60m-bars.json")
+        bars60 = completed_bars(
+            [*load_candle_state(sixty_path), *candles60],
+            now=now,
+            session=session,
+            interval_minutes=60,
+        )
+        _notify_kbar_strategy(symbol, session, interval, bars, bars60, state_file)
 
     if positions:
         _notify_ma5_cross(symbol, session, interval, rows, positions, state_file)
@@ -162,6 +193,35 @@ def _summarize_positions(positions) -> str:
     ) + "]"
 
 
+def _notify_kbar_strategy(symbol, session, interval, bars, bars60, state_file: Path) -> None:
+    """K 棒策略（虛擬部位）：處理新收完的 K 棒，依序發送進場／加碼／出場通知。
+
+    任一則發送失敗即不保存狀態，下次排程會重新處理同一批 K 棒。
+    """
+    cfg = settings.mtx_ma_alert
+    params = StrategyParams(
+        long_red_min_body_pts=cfg.kbar_long_red_min_body_pts,
+        range_low_lookback=cfg.kbar_range_low_lookback,
+        lower_shadow_min_ratio=cfg.kbar_lower_shadow_min_ratio,
+        shadow_confirm_bars=cfg.kbar_shadow_confirm_bars,
+        long_red_hold_bars=cfg.kbar_long_red_hold_bars,
+    )
+    path = state_file.with_suffix(state_file.suffix + ".kbar-strategy.json")
+    events, new_state = run_strategy(
+        bars, bars60, load_strategy_state(path), params, interval_minutes=interval
+    )
+    notifier = TelegramNotifier()
+    for event in events:
+        message = format_strategy_event(symbol, session, event, interval_minutes=interval)
+        if not notifier.send_message(message, parse_mode=None):
+            logger.error("K 棒策略通知發送失敗，下次重試：%s %s", event.kind, event.bar_time)
+            return
+        logger.info("K 棒策略 %s %s 通知成功：%s", event.side, event.kind, event.bar_time)
+    if not events:
+        logger.info("K 棒策略無新訊號，虛擬部位：%s", new_state.side or "空手")
+    save_strategy_state(path, new_state)
+
+
 def _notify_ma5_cross(symbol, session, interval, rows, positions, state_file: Path) -> None:
     """持有微台時，K 棒收盤站上／跌破 MA5 發送通知（同一根 K 只發一次）。"""
     cross = detect_ma5_cross(rows)
@@ -196,9 +256,15 @@ def main() -> int:
         default=None,
         help="跨排程 K 棒狀態檔（預設 /tmp/mtx-<interval>m-bars.json）",
     )
+    parser.add_argument(
+        "--sixty-state-file",
+        type=Path,
+        default=None,
+        help="60K 狀態檔（5K K 棒策略讀取 60K 均線用；預設 /tmp/mtx-60m-bars.json）",
+    )
     args = parser.parse_args()
     state_file = args.state_file or Path(f"/tmp/mtx-{args.interval}m-bars.json")
-    return asyncio.run(run(args.session, state_file, args.interval))
+    return asyncio.run(run(args.session, state_file, args.interval, args.sixty_state_file))
 
 
 if __name__ == "__main__":

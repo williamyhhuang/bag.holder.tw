@@ -1359,6 +1359,36 @@ class MTXMAAlertSettings(BaseSettings):
         validation_alias=AliasChoices("MTX_MA_ALERT_POSITION_SYMBOL_KEYWORDS"),
         description="富邦部位商品代號含任一關鍵字即視為持有微台（富邦帳務 API 的微台代號為 FITM；行情代號為 TMF）",
     )
+    kbar_strategy_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("MTX_KBAR_STRATEGY_ENABLED"),
+        description="5K 排程同時執行 K 棒策略（虛擬部位進出場／加碼）並發 Telegram",
+    )
+    kbar_long_red_min_body_pts: float = Field(
+        default=500.0,
+        validation_alias=AliasChoices("MTX_KBAR_LONG_RED_MIN_BODY_PTS"),
+        description="長紅棒定義：收盤 - 開盤 > 此點數",
+    )
+    kbar_range_low_lookback: int = Field(
+        default=20,
+        validation_alias=AliasChoices("MTX_KBAR_RANGE_LOW_LOOKBACK"),
+        description="區間低點：前 N 根 5K 的最低價",
+    )
+    kbar_lower_shadow_min_ratio: float = Field(
+        default=0.5,
+        validation_alias=AliasChoices("MTX_KBAR_LOWER_SHADOW_MIN_RATIO"),
+        description="收下引線：下引線長度 / 整根振幅 >= 此比例",
+    )
+    kbar_shadow_confirm_bars: int = Field(
+        default=5,
+        validation_alias=AliasChoices("MTX_KBAR_SHADOW_CONFIRM_BARS"),
+        description="破底下引線後 M 根內（含當根）站上 5/5 才進場",
+    )
+    kbar_long_red_hold_bars: int = Field(
+        default=20,
+        validation_alias=AliasChoices("MTX_KBAR_LONG_RED_HOLD_BARS"),
+        description="長紅棒低點守住型態的有效根數，超過即失效",
+    )
 
     model_config = {
         "extra": "ignore",

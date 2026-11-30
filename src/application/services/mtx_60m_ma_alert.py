@@ -93,17 +93,37 @@ def _parse_time(value: object) -> Optional[datetime]:
     return parsed.astimezone(_TW)
 
 
-def completed_candles(
+@dataclass(frozen=True)
+class Bar:
+    """已完成分 K 的 OHLC。舊狀態檔只有收盤價時，開高低皆以收盤價補齊。"""
+
+    time: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+
+
+def _to_float(value: object) -> Optional[float]:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def completed_bars(
     candles: Iterable[Mapping[str, object]],
     *,
     now: Optional[datetime] = None,
     session: str,
     interval_minutes: int = 60,
-) -> list[tuple[datetime, float]]:
-    """整理並排除尚未收完的最新分 K。
+) -> list[Bar]:
+    """整理並排除尚未收完的最新分 K，保留 OHLC。
 
     富邦 intraday API 的時間是 K 棒起始時間。60K 日盤最後一根會在 13:30
     提早收完，因此另以日盤收盤時間判斷；5K 每根長度固定，不需特例。
+    同一時間出現多筆時以後出現者為準（API 最新資料覆蓋狀態檔）。
     """
     current = now or datetime.now(_TW)
     if current.tzinfo is None:
@@ -111,14 +131,11 @@ def completed_candles(
     else:
         current = current.astimezone(_TW)
 
-    by_time: dict[datetime, float] = {}
+    by_time: dict[datetime, Bar] = {}
     for candle in candles:
         bar_time = _parse_time(candle.get("time") or candle.get("ts"))
-        try:
-            close = float(candle.get("close", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        if bar_time is None or close <= 0 or bar_time > current:
+        close = _to_float(candle.get("close"))
+        if bar_time is None or close is None or bar_time > current:
             continue
 
         closed = bar_time + timedelta(minutes=interval_minutes) <= current
@@ -130,10 +147,36 @@ def completed_candles(
             and current.time() >= time(13, 30)
         ):
             closed = True
-        if closed:
-            by_time[bar_time] = close
+        if not closed:
+            continue
+        open_ = _to_float(candle.get("open")) or close
+        high = _to_float(candle.get("high")) or max(open_, close)
+        low = _to_float(candle.get("low")) or min(open_, close)
+        by_time[bar_time] = Bar(
+            time=bar_time,
+            open=open_,
+            high=max(high, open_, close),
+            low=min(low, open_, close),
+            close=close,
+        )
 
-    return sorted(by_time.items())
+    return [by_time[key] for key in sorted(by_time)]
+
+
+def completed_candles(
+    candles: Iterable[Mapping[str, object]],
+    *,
+    now: Optional[datetime] = None,
+    session: str,
+    interval_minutes: int = 60,
+) -> list[tuple[datetime, float]]:
+    """同 completed_bars，但只回傳 (時間, 收盤價)，供均線排列判斷使用。"""
+    return [
+        (bar.time, bar.close)
+        for bar in completed_bars(
+            candles, now=now, session=session, interval_minutes=interval_minutes
+        )
+    ]
 
 
 def evaluate_ma_alert(candles: Iterable[tuple[datetime, float]]) -> Optional[MAAlertResult]:
@@ -272,13 +315,25 @@ def load_candle_state(path: Path) -> list[dict[str, object]]:
 
 def save_candle_state(
     path: Path,
-    candles: Iterable[tuple[datetime, float]],
+    candles: Iterable[Bar | tuple[datetime, float]],
     *,
     keep: int = 200,
 ) -> None:
-    """以原子替換寫入最近的已完成 60K，供下次 VM timer 延續計算。"""
+    """以原子替換寫入最近的已完成分 K（含 OHLC），供下次 VM timer 延續計算。"""
     rows = list(candles)[-keep:]
-    payload = [{"time": ts.isoformat(), "close": close} for ts, close in rows]
+    payload = []
+    for row in rows:
+        if isinstance(row, Bar):
+            payload.append({
+                "time": row.time.isoformat(),
+                "open": row.open,
+                "high": row.high,
+                "low": row.low,
+                "close": row.close,
+            })
+        else:
+            ts, close = row
+            payload.append({"time": ts.isoformat(), "close": close})
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
