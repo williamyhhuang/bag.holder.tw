@@ -1283,6 +1283,11 @@ python scripts/backtest_mtx_strategies.py --data-dir data/taifex_tick
 python scripts/optimize_mtx.py --data-dir data/taifex_tick --metric pf
 ```
 
+**缺日盤自動補抓**：期交所的 `Daily_YYYY_MM_DD.zip` 會先發布只含前一晚夜盤的版本，日盤收盤後才補上當日日盤；
+download job 14:31 執行時常拿到只有夜盤的檔案。`download_taifex_tick.py` 會檢查本地檔案是否含**檔名當日的日盤成交（08:45–13:45）**，
+缺日盤且仍在期交所 30 日清單內的檔案會重新下載覆蓋（先寫暫存檔再替換，下載失敗不會毀損舊檔），隔天排程即自動補齊。
+期交所 30 日清單以外、只有夜盤的舊檔無法補回（2026/06/17–07/03、10/08–11/02 的檔案缺日盤，回測這兩段需注意）。
+
 **tick 資料保留期**：每日 download job 執行 `scripts/download_taifex_tick.py` 補下載後，
 會刪除檔名日期超過 `DOWNLOAD_TAIFEX_TICK_RETENTION_DAYS`（預設 180 天）的 `Daily_*.zip`，
 再重新打包上傳 GCS `taifex_tick.tar.gz`，避免 archive 無限成長。刪除後無法再從期交所補回（期交所只提供近 30 個交易日）。
@@ -1465,6 +1470,15 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.47.1 - 2026-12-14
+
+**修正 TAIFEX tick 檔缺日盤**
+
+- 原本 14:31 下載時期交所檔案常只有夜盤，之後因「檔案已存在」永遠不再重抓，GCS `taifex_tick.tar.gz` 多段期間缺日盤
+- `download_taifex_tick.py` 新增日盤完整性檢查：缺檔名當日日盤（08:45–13:45）且仍在 30 日清單內的檔案重新下載覆蓋
+- 已手動補回近 30 個交易日（2026/11/03 起）的完整檔案到 GCS（原檔備份於 `backup/taifex_tick_20261214_before_dayfix.tar.gz`）；
+  2026/06/17–07/03、10/08–11/02 期交所已不提供，仍只有夜盤
 
 ### v5.47.0 - 2026-11-30
 

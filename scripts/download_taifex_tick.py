@@ -3,6 +3,10 @@
 
 從「前30個交易日期貨每筆成交資料」頁面取得可用清單，自動補下載本地缺少的檔案。
 
+期交所的 Daily_YYYY_MM_DD.zip 會先發布只含前一晚夜盤的版本，日盤收盤後才補上當日日盤。
+排程 14:31 執行時常拿到只有夜盤的檔案，因此本地已存在但「缺當日日盤」的檔案，
+只要仍在期交所 30 日清單內，就會重新下載覆蓋（下一次排程自動補齊）。
+
 下載後刪除超過保留天數的 Daily_*.zip（settings.download.taifex_tick_retention_days，預設 180 天），
 避免 GCS 上的 taifex_tick.tar.gz 無限成長。
 
@@ -13,9 +17,11 @@
 """
 from __future__ import annotations
 
+import io
 import re
 import sys
 import time
+import zipfile
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
@@ -54,6 +60,43 @@ def prune_old_ticks(out_dir: Path, retention_days: int, today: Optional[date] = 
     return removed
 
 
+DAY_SESSION = ("084500", "134500")
+
+
+def has_day_session(path: Path) -> bool:
+    """檔案是否含檔名當日的日盤成交（08:45–13:45）；無法解析時視為不完整。"""
+    m = _DAILY_RE.match(path.name)
+    if not m:
+        return False
+    day = f"{m[1]}{m[2]}{m[3]}"
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+            if not names:
+                return False
+            with zf.open(names[0]) as raw:
+                for line in io.TextIOWrapper(raw, encoding="big5", errors="ignore"):
+                    parts = line.split(",", 4)
+                    if len(parts) < 4 or parts[0].strip() != day:
+                        continue
+                    t = parts[3].strip().zfill(6)
+                    if DAY_SESSION[0] <= t <= DAY_SESSION[1]:
+                        return True
+    except (zipfile.BadZipFile, OSError, KeyError):
+        return False
+    return False
+
+
+def files_to_download(available: list[str], out_dir: Path) -> list[str]:
+    """期交所清單中，本地缺少或缺當日日盤（需重新下載）的檔案。"""
+    result = []
+    for fname in available:
+        path = out_dir / fname
+        if not path.exists() or not has_day_session(path):
+            result.append(fname)
+    return result
+
+
 def fetch_available(session: requests.Session) -> list[str]:
     """從 TAIFEX 頁面解析可下載的 zip 清單"""
     resp = session.get(PAGE_URL, timeout=15)
@@ -62,11 +105,8 @@ def fetch_available(session: requests.Session) -> list[str]:
 
 
 def download_one(fname: str, out_dir: Path, session: requests.Session) -> bool:
+    """下載並寫入（存在時覆蓋）；先寫暫存檔再替換，避免下載失敗毀損舊檔。"""
     dest = out_dir / fname
-    if dest.exists():
-        print(f"  [skip] {fname} 已存在")
-        return False
-
     url = f"{BASE_URL}/{fname}"
     resp = session.get(url, timeout=30)
     content = resp.content
@@ -75,8 +115,18 @@ def download_one(fname: str, out_dir: Path, session: requests.Session) -> bool:
         print(f"  [err]  {fname} — 回傳 HTML（非 zip）")
         return False
 
-    dest.write_bytes(content)
-    print(f"  [ok]   {fname} ({len(content)//1024} KB)")
+    if not zipfile.is_zipfile(io.BytesIO(content)):
+        print(f"  [err]  {fname} — 不是有效的 zip")
+        return False
+
+    replaced = dest.exists()
+    tmp = dest.with_suffix(".zip.tmp")
+    tmp.write_bytes(content)
+    tmp.replace(dest)
+    note = "重新下載" if replaced else "新下載"
+    if not has_day_session(dest):
+        note += "，仍缺當日日盤（下次排程再補）"
+    print(f"  [ok]   {fname} ({len(content)//1024} KB，{note})")
     return True
 
 
@@ -107,8 +157,8 @@ def main() -> None:
 
         print("從 TAIFEX 取得可用清單...")
         available = fetch_available(sess)
-        missing = [f for f in available if not (out_dir / f).exists()]
-        print(f"可用: {len(available)} 個，缺少: {len(missing)} 個\n")
+        missing = files_to_download(available, out_dir)
+        print(f"可用: {len(available)} 個，缺少或缺日盤: {len(missing)} 個\n")
 
         ok = skip = err = 0
         for fname in missing:
