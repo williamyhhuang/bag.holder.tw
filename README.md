@@ -1325,6 +1325,11 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
 | `mtx-5m-alert@day.service` | 週一至五 08:50–13:45 每 5 分鐘（K 收完後 20 秒） | 日盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
 | `mtx-5m-alert@night.service` | 週一至五 15:05–翌日 05:00 每 5 分鐘 | 夜盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
 
+> 🔕 **目前關閉中**：微台 Telegram 通知由 Terraform 變數 `mtx_alerts_enabled` 控制（預設 `false`）。
+> 關閉時會暫停所有啟動 VM 的 Cloud Scheduler（keepalive / preopen），並把 VM 設為 `TERMINATED`，
+> 60K／5K 排列通知、K 棒策略與持倉訊號全部停止，VM 也不再計費。
+> 重新開啟：把 `terraform/deployable/variables.tf` 的 `mtx_alerts_enabled` 預設值改為 `true` 後 push，CI 套用後下次排程即自動開機。
+
 架構重點（`terraform/deployable/gce.tf` + `mtx-trader-startup.sh`）：
 
 - **成本**：不使用常駐 Cloud Run Job；短任務共用 e2-small Spot VM
@@ -1470,6 +1475,13 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.48.0 - 2026-12-17
+
+**關閉微台 Telegram 通知**
+
+- 新增 Terraform 變數 `mtx_alerts_enabled`（預設 `false`）：暫停 6 個啟動 MTX VM 的排程，並將 VM 設為 `TERMINATED`
+- 60K／5K 均線排列通知、K 棒策略與持倉訊號全部停止；程式碼與設定保留，改回 `true` 即可恢復
 
 ### v5.47.1 - 2026-12-14
 

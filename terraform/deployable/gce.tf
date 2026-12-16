@@ -11,6 +11,8 @@
 #
 # 注意：startup-script 變更只會 in-place 更新 metadata，VM 不會重啟；
 #       新腳本在下次開機（或 VM 上手動執行 google_metadata_script_runner startup）才生效。
+#
+# 通知總開關：var.mtx_alerts_enabled（預設 false = 關閉，暫停啟動排程並關機）。
 # ──────────────────────────────────────────────────────────────────────────────
 
 locals {
@@ -60,6 +62,9 @@ resource "google_compute_instance" "mtx_trader" {
   }
 
   allow_stopping_for_update = true
+
+  # 通知關閉時強制關機；開啟時交由 Cloud Scheduler 管理開關機（null = terraform 不介入）
+  desired_status = var.mtx_alerts_enabled ? null : "TERMINATED"
 }
 
 # Cloud Scheduler 以 runner SA 呼叫 instances.start/stop，需要 instance 層級權限
@@ -90,7 +95,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_day" {
   schedule         = "*/10 9-13 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !var.mtx_alerts_enabled
 
   http_target {
     http_method = "POST"
@@ -112,7 +117,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_overnight" {
   schedule         = "*/10 0-4 * * 2-6"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !var.mtx_alerts_enabled
 
   http_target {
     http_method = "POST"
@@ -135,7 +140,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_preopen_day" {
   schedule         = "35,45,55 8 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !var.mtx_alerts_enabled
 
   http_target {
     http_method = "POST"
@@ -154,7 +159,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_preopen_night" {
   schedule         = "50 14 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !var.mtx_alerts_enabled
 
   http_target {
     http_method = "POST"
@@ -173,7 +178,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_night" {
   schedule         = "*/10 15-23 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !var.mtx_alerts_enabled
 
   http_target {
     http_method = "POST"
@@ -192,7 +197,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_close" {
   schedule         = "0 5 * * 2-6"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !var.mtx_alerts_enabled
 
   http_target {
     http_method = "POST"
