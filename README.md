@@ -1193,6 +1193,62 @@ Bot:   📊 交易統計 (近30天)
        ...
 ```
 
+## 📈 台指期策略 7、8 v7 混合版（Telegram 進出場通知）
+
+日 K 決定方向，60K 決定進出場；完整規格見 [docs/txf_strategy78_spec.md](docs/txf_strategy78_spec.md)。
+**不看實際持倉**，依策略自身的虛擬部位（一次一筆、固定一口、多空共用）在 60K 收盤觸發進場／出場時發 Telegram。
+
+- 策略程式：`src/application/services/txf_strategy78.py`（`run_strategy` 由回測與即時通知共用，保證一致）
+- 資料：`src/application/services/txf_strategy78_data.py`
+  - 60K 依 08:45／15:00 起切（12:45 那根到 13:45、04:00 那根到 05:00），時間為 K 棒開始時間
+  - 日 K 只用收盤價 = 當天 12:45 那根 60K 收盤，由 60K 推得（與 workbench 日 K 回測結果完全相同）
+  - 來源：workbench 歷史 JSON 暖機 → 期交所每筆成交 zip 補齊缺漏交易日（近月 TX）→ 富邦 intraday 5K（近月 TXF）聚合當盤 60K
+  - 60K 需「已到收盤時間且最後一根 5K 已出現」才算完成，避免 API 延遲把缺尾巴的 K 棒當成完成
+
+**回測**（核對規格第 7 節：2024 起 122 筆 +15,891 點；2017–2023 327 筆 +1,299 點）：
+```bash
+python scripts/backtest_txf_strategy78.py                                   # 2024-01-01 起
+python scripts/backtest_txf_strategy78.py --from 2017-01-01 --to 2024-01-01
+python scripts/backtest_txf_strategy78.py --csv reports/txf78_trades.csv    # 輸出交易明細
+```
+
+**即時通知**（VM 上由 `txf78-alert@{day,night}` timer 每根 60K 收盤後 90 秒執行）：
+```bash
+python scripts/run_txf_strategy78_alert.py --session night --store /tmp/txf78.json --dry-run  # 只印訊息
+```
+- 首次執行（無 marker）只發一則「目前策略部位」摘要；之後只通知 marker 之後新發生的進場／出場
+- Telegram 發送失敗不更新 marker，下次排程重送
+- VM 狀態：`/var/lib/mtx/state/txf78-60m-bars.json`（60K）與 `.marker`
+
+通知範例：
+```
+🟢 策略7/8 做多進場（台指 60K）
+商品：TXFX6｜進場棒：2026-10-13 21:00
+進場價：48718｜停損：48420（風險 298 點）
+日K 2026-10-13：收 48392 > 日/20 48024.2
+60/5 48560.6｜60/10 48546.4｜60/20 48704.6｜60/60 49061.1
+下引棒：2026-10-13 20:00
+出場（60K 收盤判斷）：收盤跌破 48420 停損；收破 60/20 且 60/20 下彎 停利；第 3 根收盤未高於進場價出場
+
+⚪️ 策略7/8 做多出場（台指 60K）
+商品：TXFX6｜出場棒：2026-10-13 22:00
+原因：收破 60/20 且下彎
+出場價：48663｜進場：2026-10-13 21:00 @ 48718
+損益：-60 點（已扣成本 5 點）
+```
+
+設定（`config/settings.py` → `TXFStrategy78Settings`，可用環境變數覆蓋）：
+
+| 參數 | 預設 | 說明 |
+|------|------|------|
+| `TXF78_ALERT_ENABLED` | `true` | 通知開關 |
+| `TXF78_PRODUCT` | `TXF` | 富邦行情近月商品 |
+| `TXF78_WORKBENCH_URL` | `https://txf-chart-workbench.pages.dev/data/current` | 歷史 60K 來源 |
+| `TXF78_STORE_MAX_BARS` | `3000` | 保存的 60K 根數上限 |
+| `TXF78_BOOTSTRAP_MIN_BARS` | `1000` | 少於此根數時抓前一年＋今年暖機 |
+| `TXF78_GAP_FILL_MAX_DAYS` | `20` | 期交所補齊缺漏交易日上限 |
+| `TXF78_HTTP_TIMEOUT` | `30` | 下載逾時秒數 |
+
 ## 🤖 MTX 微台指自動交易
 
 ### 概述
@@ -1325,10 +1381,13 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
 | `mtx-5m-alert@day.service` | 週一至五 08:50–13:45 每 5 分鐘（K 收完後 20 秒） | 日盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
 | `mtx-5m-alert@night.service` | 週一至五 15:05–翌日 05:00 每 5 分鐘 | 夜盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
 
-> 🔕 **目前關閉中**：微台 Telegram 通知由 Terraform 變數 `mtx_alerts_enabled` 控制（預設 `false`）。
-> 關閉時會暫停所有啟動 VM 的 Cloud Scheduler（keepalive / preopen），並把 VM 設為 `TERMINATED`，
-> 60K／5K 排列通知、K 棒策略與持倉訊號全部停止，VM 也不再計費。
-> 重新開啟：把 `terraform/deployable/variables.tf` 的 `mtx_alerts_enabled` 預設值改為 `true` 後 push，CI 套用後下次排程即自動開機。
+| `txf78-alert@day.service` | 週一至五 09:46:30–13:46:30 每小時 | 台指期策略 7、8 日盤 60K 進出場 |
+| `txf78-alert@night.service` | 週一至五 16:01:30–翌日 05:01:30 每小時 | 台指期策略 7、8 夜盤 60K 進出場 |
+
+> 🔕 **微台通知關閉中**：60K／5K 排列、K 棒策略與持倉訊號由 Terraform 變數 `mtx_alerts_enabled` 控制（預設 `false`，VM 不安裝這些 timer）。
+> 🔔 **策略 7、8 通知開啟中**：由 `txf78_alerts_enabled` 控制（預設 `true`）。
+> 兩個變數**皆為 `false`** 時才會暫停所有啟動 VM 的 Cloud Scheduler（keepalive / preopen）並把 VM 設為 `TERMINATED`。
+> 開關方式：改 `terraform/deployable/variables.tf` 的預設值後 push，CI 套用後下次開機（startup-script）生效。
 
 架構重點（`terraform/deployable/gce.tf` + `mtx-trader-startup.sh`）：
 
@@ -1475,6 +1534,17 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.49.0 - 2026-12-17
+
+**台指期策略 7、8 v7 混合版 Telegram 進出場通知**
+
+- 新增 `txf_strategy78.py`（策略）與 `txf_strategy78_data.py`（60K 資料：workbench 暖機、期交所 tick 補齊、富邦 5K 聚合）
+- 新增 `scripts/backtest_txf_strategy78.py`，回測結果與規格完全一致（2024 起 122 筆 +15,891；2017–2023 327 筆 +1,299；抽查 4 筆交易皆相符）
+- 新增 `scripts/run_txf_strategy78_alert.py`：不看實際持倉，依策略虛擬部位在 60K 收盤發進場／出場通知
+- VM 新增 `txf78-alert@{day,night}` timer；新增 Terraform 變數 `txf78_alerts_enabled`（預設 `true`），
+  `mtx_alerts_enabled` 改為只控制微台均線／K 棒策略 timer，兩者皆關才關機
+- 新增 `TXFStrategy78Settings`（`TXF78_*`）
 
 ### v5.48.0 - 2026-12-17
 

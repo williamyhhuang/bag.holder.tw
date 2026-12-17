@@ -11,6 +11,9 @@ set -euo pipefail
 
 META="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
 IMAGE=$(curl -s -H "Metadata-Flavor: Google" "${META}/mtx-image")
+# 通知開關（terraform var.mtx_alerts_enabled / var.txf78_alerts_enabled）；舊 metadata 無此欄位時沿用舊行為
+MA_ALERTS=$(curl -sf -H "Metadata-Flavor: Google" "${META}/mtx-ma-alerts-enabled" || echo true)
+TXF78_ALERTS=$(curl -sf -H "Metadata-Flavor: Google" "${META}/txf78-alerts-enabled" || echo false)
 
 # COS 的 /root 唯讀，docker 認證與跨排程 60K 狀態放在持久化的 /var/lib
 mkdir -p /var/lib/mtx/home /var/lib/mtx/state
@@ -176,9 +179,89 @@ AccuracySec=1s
 WantedBy=timers.target
 UNIT
 
+# ── 台指期策略 7、8：60K（08:45 起切）收盤後 90 秒判斷進出場 ─────────────────
+# 用法：launch-txf78-alert.sh <day|night>；60K 保存檔與 marker 放持久磁碟
+cat > /var/lib/mtx/launch-txf78-alert.sh <<LAUNCH
+#!/bin/bash
+set -euo pipefail
+export HOME=/var/lib/mtx/home
+SESSION="\$1"
+if ! docker pull ${IMAGE}; then
+  echo "WARNING: image pull failed; using cached image if available" >&2
+fi
+docker image prune -f >/dev/null 2>&1 || true
+# 與均線通知共用 lock，避免同一富邦帳號並行登入
+exec 9>/var/lib/mtx/alert.lock
+if command -v flock >/dev/null; then
+  flock -w 120 9 || echo "WARNING: alert lock wait timed out" >&2
+fi
+exec docker run --rm --name "txf78-alert" \\
+  --log-driver=gcplogs \\
+  -e SESSION="\${SESSION}" \\
+  -e TXF78_STORE_FILE=/var/lib/mtx/state/txf78-60m-bars.json \\
+  -e APP_ENV=production \\
+  -e PYTHONUNBUFFERED=1 \\
+  -v /var/lib/mtx/state:/var/lib/mtx/state \\
+  --entrypoint /bin/bash ${IMAGE} -c \\
+  'export APP_SECRETS="\$(gcloud secrets versions access latest --secret=APP_SECRETS)" && exec /entrypoint-txf78-alert.sh'
+LAUNCH
+chmod +x /var/lib/mtx/launch-txf78-alert.sh
+
+cat > /etc/systemd/system/txf78-alert@.service <<'UNIT'
+[Unit]
+Description=TXF strategy 7/8 alert (%i session)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/bin/docker rm -f txf78-alert
+ExecStart=/bin/bash /var/lib/mtx/launch-txf78-alert.sh %i
+TimeoutStartSec=900
+UNIT
+
+# 日盤 60K 收盤 09:45 / 10:45 / 11:45 / 12:45 / 13:45 → 台北 hh:46:30
+# 換算 UTC：週一至週五 01:46:30–05:46:30。
+cat > /etc/systemd/system/txf78-alert-day.timer <<'UNIT'
+[Unit]
+Description=Check TXF strategy 7/8 after day-session 60K close
+
+[Timer]
+Unit=txf78-alert@day.service
+OnCalendar=Mon..Fri 01..05:46:30
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+# 夜盤 60K 收盤 16:00 … 翌日 05:00 → 台北 hh:01:30
+# 換算 UTC：週一至週五 08:01:30–21:01:30。
+cat > /etc/systemd/system/txf78-alert-night.timer <<'UNIT'
+[Unit]
+Description=Check TXF strategy 7/8 after night-session 60K close
+
+[Timer]
+Unit=txf78-alert@night.service
+OnCalendar=Mon..Fri 08..21:01:30
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 systemctl daemon-reload
-systemctl enable --now \
-  mtx-60m-alert-day.timer \
-  mtx-60m-alert-night.timer \
-  mtx-5m-alert-day.timer \
-  mtx-5m-alert-night.timer
+MA_TIMERS="mtx-60m-alert-day.timer mtx-60m-alert-night.timer mtx-5m-alert-day.timer mtx-5m-alert-night.timer"
+TXF78_TIMERS="txf78-alert-day.timer txf78-alert-night.timer"
+if [ "${MA_ALERTS}" = "true" ]; then
+  systemctl enable --now ${MA_TIMERS}
+else
+  systemctl disable --now ${MA_TIMERS} 2>/dev/null || true
+fi
+if [ "${TXF78_ALERTS}" = "true" ]; then
+  systemctl enable --now ${TXF78_TIMERS}
+else
+  systemctl disable --now ${TXF78_TIMERS} 2>/dev/null || true
+fi

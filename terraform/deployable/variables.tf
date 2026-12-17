@@ -21,7 +21,13 @@ variable "notification_email" {
 }
 
 variable "mtx_alerts_enabled" {
-  description = "微台 Telegram 通知總開關：false 時暫停所有啟動 MTX VM 的排程並關閉 VM（60K/5K 排列、K 棒策略／持倉通知全部停止）"
+  description = "微台 60K/5K 均線排列、K 棒策略／持倉 Telegram 通知開關（false 時 VM 不安裝這些 timer）"
   type        = bool
   default     = false
+}
+
+variable "txf78_alerts_enabled" {
+  description = "台指期策略 7、8 進出場 Telegram 通知開關。與 mtx_alerts_enabled 皆為 false 時暫停啟動 MTX VM 的排程並關機"
+  type        = bool
+  default     = true
 }

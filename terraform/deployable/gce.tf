@@ -12,7 +12,8 @@
 # 注意：startup-script 變更只會 in-place 更新 metadata，VM 不會重啟；
 #       新腳本在下次開機（或 VM 上手動執行 google_metadata_script_runner startup）才生效。
 #
-# 通知總開關：var.mtx_alerts_enabled（預設 false = 關閉，暫停啟動排程並關機）。
+# 通知開關：var.mtx_alerts_enabled（微台均線／K 棒策略，預設關）、var.txf78_alerts_enabled（策略 7、8，預設開）；
+#           兩者皆關時暫停啟動排程並關機。
 # ──────────────────────────────────────────────────────────────────────────────
 
 locals {
@@ -21,6 +22,7 @@ locals {
   mtx_image_latest = "${split(":", var.image)[0]}:latest"
   mtx_vm_zone      = "${var.region}-b"
   mtx_vm_name      = "bag-holder-mtx-trader"
+  mtx_vm_enabled   = var.mtx_alerts_enabled || var.txf78_alerts_enabled
 }
 
 resource "google_compute_instance" "mtx_trader" {
@@ -59,12 +61,14 @@ resource "google_compute_instance" "mtx_trader" {
     google-monitoring-enabled = "true"
     startup-script            = file("${path.module}/mtx-trader-startup.sh")
     mtx-image                 = local.mtx_image_latest
+    mtx-ma-alerts-enabled     = tostring(var.mtx_alerts_enabled)
+    txf78-alerts-enabled      = tostring(var.txf78_alerts_enabled)
   }
 
   allow_stopping_for_update = true
 
   # 通知關閉時強制關機；開啟時交由 Cloud Scheduler 管理開關機（null = terraform 不介入）
-  desired_status = var.mtx_alerts_enabled ? null : "TERMINATED"
+  desired_status = local.mtx_vm_enabled ? null : "TERMINATED"
 }
 
 # Cloud Scheduler 以 runner SA 呼叫 instances.start/stop，需要 instance 層級權限
@@ -95,7 +99,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_day" {
   schedule         = "*/10 9-13 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = !var.mtx_alerts_enabled
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"
@@ -117,7 +121,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_overnight" {
   schedule         = "*/10 0-4 * * 2-6"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = !var.mtx_alerts_enabled
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"
@@ -140,7 +144,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_preopen_day" {
   schedule         = "35,45,55 8 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = !var.mtx_alerts_enabled
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"
@@ -159,7 +163,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_preopen_night" {
   schedule         = "50 14 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = !var.mtx_alerts_enabled
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"
@@ -178,7 +182,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_night" {
   schedule         = "*/10 15-23 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = !var.mtx_alerts_enabled
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"
@@ -197,7 +201,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_close" {
   schedule         = "0 5 * * 2-6"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = !var.mtx_alerts_enabled
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"

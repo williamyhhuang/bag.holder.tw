@@ -1393,6 +1393,52 @@ class MTXMAAlertSettings(BaseSettings):
     }
 
 
+class TXFStrategy78Settings(BaseSettings):
+    """台指期策略 7、8 v7 混合版 Telegram 通知（scripts/run_txf_strategy78_alert.py）"""
+    enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("TXF78_ALERT_ENABLED"),
+        description="策略 7、8 進出場 Telegram 通知開關（不看實際持倉，依策略自身虛擬部位）",
+    )
+    product: str = Field(
+        default="TXF",
+        validation_alias=AliasChoices("TXF78_PRODUCT"),
+        description="富邦行情近月商品（策略以台指期 TX 計算）",
+    )
+    workbench_url: str = Field(
+        default="https://txf-chart-workbench.pages.dev/data/current",
+        validation_alias=AliasChoices("TXF78_WORKBENCH_URL"),
+        description="歷史 60K JSON 來源（{tf}-{year}.json），暖機用",
+    )
+    store_max_bars: int = Field(
+        default=3000,
+        validation_alias=AliasChoices("TXF78_STORE_MAX_BARS"),
+        description="VM 持久磁碟保存的 60K 根數上限（需 ≥ 60/60、前 40 根與 23 個日 K 所需）",
+    )
+    bootstrap_min_bars: int = Field(
+        default=1000,
+        validation_alias=AliasChoices("TXF78_BOOTSTRAP_MIN_BARS"),
+        description="保存的 60K 少於此根數時，從 workbench 抓前一年與今年資料暖機",
+    )
+    gap_fill_max_days: int = Field(
+        default=20,
+        validation_alias=AliasChoices("TXF78_GAP_FILL_MAX_DAYS"),
+        description="以期交所每筆成交 zip 補齊缺漏交易日的最多天數",
+    )
+    http_timeout: float = Field(
+        default=30.0,
+        validation_alias=AliasChoices("TXF78_HTTP_TIMEOUT"),
+        description="workbench／期交所下載逾時秒數",
+    )
+
+    model_config = {
+        "extra": "ignore",
+        "populate_by_name": True,
+        "env_file": str(PROJECT_ROOT / ".env"),
+        "env_file_encoding": "utf-8",
+    }
+
+
 class Settings(BaseSettings):
     """Main application settings"""
     # Sub-settings
@@ -1419,6 +1465,7 @@ class Settings(BaseSettings):
     finmind: FinMindSettings = FinMindSettings()
     ma_cross: MACrossSettings = MACrossSettings()
     mtx_ma_alert: MTXMAAlertSettings = MTXMAAlertSettings()
+    txf_strategy78: TXFStrategy78Settings = TXFStrategy78Settings()
 
     class Config:
         env_file = str(PROJECT_ROOT / ".env")
