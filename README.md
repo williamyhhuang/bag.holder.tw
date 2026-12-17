@@ -1193,7 +1193,7 @@ Bot:   📊 交易統計 (近30天)
        ...
 ```
 
-## 📈 台指期策略 7、8 v7 混合版（Telegram 進出場通知）
+## 📈 台指期「回踩吞噬」策略（原策略 7、8 v7 混合版，Telegram 進出場通知）
 
 日 K 決定方向，60K 決定進出場；完整規格見 [docs/txf_strategy78_spec.md](docs/txf_strategy78_spec.md)。
 **不看實際持倉**，依策略自身的虛擬部位（一次一筆、固定一口、多空共用）在 60K 收盤觸發進場／出場時發 Telegram。
@@ -1222,7 +1222,7 @@ python scripts/run_txf_strategy78_alert.py --session night --store /tmp/txf78.js
 
 通知範例：
 ```
-🟢 策略7/8 做多進場（台指 60K）
+🟢 回踩吞噬 做多進場（台指 60K）
 商品：TXFX6｜進場棒：2026-10-13 21:00
 進場價：48718｜停損：48420（風險 298 點）
 日K 2026-10-13：收 48392 > 日/20 48024.2
@@ -1230,7 +1230,7 @@ python scripts/run_txf_strategy78_alert.py --session night --store /tmp/txf78.js
 下引棒：2026-10-13 20:00
 出場（60K 收盤判斷）：收盤跌破 48420 停損；收破 60/20 且 60/20 下彎 停利；第 3 根收盤未高於進場價出場
 
-⚪️ 策略7/8 做多出場（台指 60K）
+⚪️ 回踩吞噬 做多出場（台指 60K）
 商品：TXFX6｜出場棒：2026-10-13 22:00
 原因：收破 60/20 且下彎
 出場價：48663｜進場：2026-10-13 21:00 @ 48718
@@ -1381,11 +1381,11 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
 | `mtx-5m-alert@day.service` | 週一至五 08:50–13:45 每 5 分鐘（K 收完後 20 秒） | 日盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
 | `mtx-5m-alert@night.service` | 週一至五 15:05–翌日 05:00 每 5 分鐘 | 夜盤 5K 多空排列轉變通知、K 棒策略／持倉訊號 |
 
-| `txf78-alert@day.service` | 週一至五 09:46:30–13:46:30 每小時 | 台指期策略 7、8 日盤 60K 進出場 |
-| `txf78-alert@night.service` | 週一至五 16:01:30–翌日 05:01:30 每小時 | 台指期策略 7、8 夜盤 60K 進出場 |
+| `txf78-alert@day.service` | 週一至五 09:46:30–13:46:30 每小時 | 回踩吞噬策略 日盤 60K 進出場 |
+| `txf78-alert@night.service` | 週一至五 16:01:30–翌日 05:01:30 每小時 | 回踩吞噬策略 夜盤 60K 進出場 |
 
 > 🔕 **微台通知關閉中**：60K／5K 排列、K 棒策略與持倉訊號由 Terraform 變數 `mtx_alerts_enabled` 控制（預設 `false`，VM 不安裝這些 timer）。
-> 🔔 **策略 7、8 通知開啟中**：由 `txf78_alerts_enabled` 控制（預設 `true`）。
+> 🔔 **回踩吞噬策略通知開啟中**：由 `txf78_alerts_enabled` 控制（預設 `true`）。
 > 兩個變數**皆為 `false`** 時才會暫停所有啟動 VM 的 Cloud Scheduler（keepalive / preopen）並把 VM 設為 `TERMINATED`。
 > 開關方式：改 `terraform/deployable/variables.tf` 的預設值後 push，CI 套用後下次開機（startup-script）生效。
 
@@ -1534,6 +1534,13 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.49.1 - 2026-12-17
+
+**策略 7、8 更名為「回踩吞噬」**
+
+- Telegram 通知標題改為「回踩吞噬 做多進場／做空出場／通知啟用」，README、設定與排程說明同步更名
+- 程式模組、腳本、systemd unit、Terraform 變數名稱（`txf78`）不變，不影響 VM 部署與狀態檔
 
 ### v5.49.0 - 2026-12-17
 

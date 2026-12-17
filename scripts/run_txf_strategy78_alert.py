@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""台指期策略 7、8 v7 混合版：60K 收盤後判斷進出場，觸發時發 Telegram。
+"""台指期「回踩吞噬」策略（原策略 7、8 v7 混合版）：60K 收盤後判斷進出場，觸發時發 Telegram。
 
 不看實際持倉，依策略自身的虛擬部位（一次一筆、多空共用）發進場／出場通知。
 每次執行都以完整 60K 歷史重跑 run_strategy（與回測同一份程式），
@@ -167,7 +167,7 @@ def run(session: str, store_path: Path, dry_run: bool = False) -> int:
         if not send(format_event(event, symbol)):
             logger.error("Telegram 發送失敗，下次重試：%s %s", event.kind, event.bar_time)
             return 1
-        logger.info("策略7/8 %s %s 通知成功：%s", event.trade.side, event.kind, event.bar_time)
+        logger.info("回踩吞噬 %s %s 通知成功：%s", event.trade.side, event.kind, event.bar_time)
     if not events:
         current = trades[-1] if trades and trades[-1].is_open else None
         logger.info(
@@ -181,7 +181,7 @@ def run(session: str, store_path: Path, dry_run: bool = False) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="台指期策略 7、8 進出場 Telegram 通知")
+    parser = argparse.ArgumentParser(description="回踩吞噬策略 進出場 Telegram 通知")
     parser.add_argument("--session", choices=["day", "night"], required=True)
     parser.add_argument(
         "--store",

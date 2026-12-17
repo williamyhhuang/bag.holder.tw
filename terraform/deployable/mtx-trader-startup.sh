@@ -179,7 +179,7 @@ AccuracySec=1s
 WantedBy=timers.target
 UNIT
 
-# ── 台指期策略 7、8：60K（08:45 起切）收盤後 90 秒判斷進出場 ─────────────────
+# ── 回踩吞噬策略：60K（08:45 起切）收盤後 90 秒判斷進出場 ─────────────────
 # 用法：launch-txf78-alert.sh <day|night>；60K 保存檔與 marker 放持久磁碟
 cat > /var/lib/mtx/launch-txf78-alert.sh <<LAUNCH
 #!/bin/bash

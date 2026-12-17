@@ -27,7 +27,7 @@ variable "mtx_alerts_enabled" {
 }
 
 variable "txf78_alerts_enabled" {
-  description = "台指期策略 7、8 進出場 Telegram 通知開關。與 mtx_alerts_enabled 皆為 false 時暫停啟動 MTX VM 的排程並關機"
+  description = "回踩吞噬策略 進出場 Telegram 通知開關。與 mtx_alerts_enabled 皆為 false 時暫停啟動 MTX VM 的排程並關機"
   type        = bool
   default     = true
 }

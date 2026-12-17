@@ -1,4 +1,4 @@
-"""台指期策略 7、8 v7 混合版（日 K 定方向、60K 定進出場）。
+"""台指期「回踩吞噬」策略（原策略 7、8 v7 混合版）（日 K 定方向、60K 定進出場）。
 
 規格：docs/txf_strategy78_spec.md。回測（scripts/backtest_txf_strategy78.py）與
 即時 Telegram 通知（scripts/run_txf_strategy78_alert.py）共用本模組的 run_strategy，
@@ -265,7 +265,7 @@ def format_event(event: StrategyEvent, symbol: str = "TXF", params: Params = Par
         follow = "未高於" if t.side == "long" else "未低於"
         daily_cmp = ">" if t.side == "long" else "<"
         return "\n".join([
-            f"{'🟢' if t.side == 'long' else '🔴'} 策略7/8 {side_label}進場（台指 60K）",
+            f"{'🟢' if t.side == 'long' else '🔴'} 回踩吞噬 {side_label}進場（台指 60K）",
             f"商品：{symbol}｜進場棒：{t.entry_time}",
             f"進場價：{t.entry_price:.0f}｜停損：{t.stop:.0f}（風險 {risk:.0f} 點）",
             f"日K {info.get('daily_date')}：收 {info.get('daily_close', 0):.0f} {daily_cmp} 日/20 {info.get('d20', 0):.1f}",
@@ -276,7 +276,7 @@ def format_event(event: StrategyEvent, symbol: str = "TXF", params: Params = Par
         ])
     reason = EXIT_REASON_LABEL[t.side].get(t.exit_reason, t.exit_reason)
     return "\n".join([
-        f"⚪️ 策略7/8 {side_label}出場（台指 60K）",
+        f"⚪️ 回踩吞噬 {side_label}出場（台指 60K）",
         f"商品：{symbol}｜出場棒：{t.exit_time}",
         f"原因：{reason}",
         f"出場價：{t.exit_price:.0f}｜進場：{t.entry_time} @ {t.entry_price:.0f}",
@@ -287,10 +287,10 @@ def format_event(event: StrategyEvent, symbol: str = "TXF", params: Params = Par
 def format_status(trade: Optional[Trade], last_bar: str) -> str:
     """首次執行時的部位摘要。"""
     if trade is None or not trade.is_open:
-        return f"ℹ️ 策略7/8 通知啟用（台指 60K）\n最新 60K：{last_bar}\n目前策略部位：空手"
+        return f"ℹ️ 回踩吞噬 通知啟用（台指 60K）\n最新 60K：{last_bar}\n目前策略部位：空手"
     side_label = "多單" if trade.side == "long" else "空單"
     return "\n".join([
-        "ℹ️ 策略7/8 通知啟用（台指 60K）",
+        "ℹ️ 回踩吞噬 通知啟用（台指 60K）",
         f"最新 60K：{last_bar}",
         f"目前策略部位：{side_label} @ {trade.entry_price:.0f}（{trade.entry_time} 進場）｜停損 {trade.stop:.0f}",
     ])

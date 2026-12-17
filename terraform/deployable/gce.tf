@@ -12,7 +12,7 @@
 # 注意：startup-script 變更只會 in-place 更新 metadata，VM 不會重啟；
 #       新腳本在下次開機（或 VM 上手動執行 google_metadata_script_runner startup）才生效。
 #
-# 通知開關：var.mtx_alerts_enabled（微台均線／K 棒策略，預設關）、var.txf78_alerts_enabled（策略 7、8，預設開）；
+# 通知開關：var.mtx_alerts_enabled（微台均線／K 棒策略，預設關）、var.txf78_alerts_enabled（回踩吞噬策略，預設開）；
 #           兩者皆關時暫停啟動排程並關機。
 # ──────────────────────────────────────────────────────────────────────────────
 

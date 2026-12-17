@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""台指期策略 7、8 v7 混合版回測（與即時通知共用 run_strategy）。
+"""台指期「回踩吞噬」策略（原策略 7、8 v7 混合版）回測（與即時通知共用 run_strategy）。
 
 資料：txf-chart-workbench 60K／日 K JSON，快取於 data/cache/txf_workbench/。
 
@@ -43,7 +43,7 @@ def load_tf(tf: str, first_year: int, last_year: int, refresh: bool) -> list:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="台指期策略 7、8 回測")
+    parser = argparse.ArgumentParser(description="回踩吞噬策略 回測")
     parser.add_argument("--from", dest="date_from", default="2024-01-01", help="下引棒時間起（含）")
     parser.add_argument("--to", dest="date_to", default=None, help="下引棒時間迄（不含）")
     parser.add_argument("--csv", type=Path, default=None, help="輸出交易明細 CSV")
