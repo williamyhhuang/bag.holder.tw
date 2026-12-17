@@ -150,7 +150,19 @@ def test_run_first_time_sends_status_and_sets_marker(run_env):
     store, sent, _ = run_env
     with patch.object(alert, "run_strategy", lambda b, d: [_open_trade()]):
         assert alert.run("day", store) == 0
-    assert "多單 @ 100" in sent[0]
+    assert "多單 @ 100" in sent[0] and "通知啟用" in sent[0]
+    assert store.with_suffix(".json.marker").read_text() == "2026-03-28 15:00"
+    assert store.with_suffix(".json.version").read_text() == alert.STRATEGY_VERSION
+
+
+def test_run_version_change_sends_status_not_history(run_env):
+    store, sent, _ = run_env
+    store.with_suffix(".json.marker").write_text("2026-01-05 09:45")
+    store.with_suffix(".json.version").write_text("v7")
+    with patch.object(alert, "run_strategy", lambda b, d: [_open_trade()]):
+        assert alert.run("day", store) == 0
+    assert len(sent) == 1 and f"規則更新（台指 60K，{alert.STRATEGY_VERSION}）" in sent[0]
+    assert store.with_suffix(".json.version").read_text() == alert.STRATEGY_VERSION
     assert store.with_suffix(".json.marker").read_text() == "2026-03-28 15:00"
 
 
@@ -158,6 +170,7 @@ def test_run_sends_new_events_and_keeps_marker_on_failure(run_env):
     store, sent, notifier = run_env
     marker = store.with_suffix(".json.marker")
     marker.write_text("2026-01-05 09:45")
+    store.with_suffix(".json.version").write_text(alert.STRATEGY_VERSION)
     notifier.ok = False
     with patch.object(alert, "run_strategy", lambda b, d: [_open_trade()]):
         assert alert.run("day", store) == 1
@@ -174,3 +187,19 @@ def test_run_disabled(run_env, monkeypatch):
     monkeypatch.setattr(alert.settings.txf_strategy78, "enabled", False)
     assert alert.run("day", store) == 0
     assert sent == []
+
+
+def test_backtest_script_store_merges_and_derives_daily(tmp_path, monkeypatch, capsys):
+    import json as _json
+    import backtest_txf_strategy78 as bt
+
+    fixture = _json.loads((Path(__file__).parent / "fixtures" / "txf78_60k_2026q4.json").read_text())
+    head = [r for r in fixture if r[0] < "2026-10-01"]
+    tail = [r for r in fixture if r[0] >= "2026-10-01"]
+    store = tmp_path / "store.json"
+    data.save_store(store, tail, max_bars=10_000)
+    monkeypatch.setattr(bt, "load_tf", lambda tf, a, b, refresh: head if tf == "60" else [])
+    monkeypatch.setattr(sys, "argv", ["bt", "--from", "2026-10-01", "--store", str(store)])
+    assert bt.main() == 0
+    out = capsys.readouterr().out
+    assert "～ 2026-11-20" in out and "全部：" in out

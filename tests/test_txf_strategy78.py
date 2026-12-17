@@ -145,6 +145,7 @@ def test_format_entry_and_exit_messages(real_data):
     assert "做多進場" in entry and "48718" in entry and "停損：48420（風險 298 點）" in entry
     assert "日/20 48024" in entry and "下引棒：2026-10-13 20:00" in entry
     exit_ = format_event(StrategyEvent("exit", t.exit_time, t), "TXFX6")
+    assert "根收盤" not in entry
     assert "做多出場" in exit_ and "收破 60/20 且下彎" in exit_ and "-60 點" in exit_
 
 
@@ -157,4 +158,20 @@ def test_format_status():
 def test_params_defaults_match_spec():
     p = Params()
     assert (p.shadow_min_ratio, p.range_lookback, p.flat_atr_ratio, p.room_lookback) == (0.3, 20, 0.2, 40)
-    assert (p.daily_slope_lag, p.no_follow_bars, p.cost_pts) == (3, 3, 5)
+    assert (p.daily_slope_lag, p.cost_pts) == (3, 5)
+    assert p.no_entry_hours == (0, 1, 2, 3, 4)
+
+
+def test_no_entry_in_early_morning(real_data):
+    bars60, daily = real_data
+    loose = candidate_trades(bars60, daily, Params(no_entry_hours=()))
+    early = [t for t in loose if int(t.entry_time[11:13]) <= 4]
+    assert early  # 不擋凌晨時確實有 00:00–04:00 的吞噬棒
+    strict = candidate_trades(bars60, daily)
+    assert all(int(t.entry_time[11:13]) > 4 for t in strict)
+    assert {t.e for t in strict} == {t.e for t in loose} - {t.e for t in early}
+
+
+def test_exits_only_stop_or_ma20(real_data):
+    bars60, daily = real_data
+    assert {t.exit_reason for t in candidate_trades(bars60, daily)} <= {"stop", "ma20", "open"}

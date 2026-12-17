@@ -1,4 +1,4 @@
-"""台指期「回踩吞噬」策略（原策略 7、8 v7 混合版）（日 K 定方向、60K 定進出場）。
+"""台指期「回踩吞噬」策略（原策略 7、8 v8）（日 K 定方向、60K 定進出場）。
 
 規格：docs/txf_strategy78_spec.md。回測（scripts/backtest_txf_strategy78.py）與
 即時 Telegram 通知（scripts/run_txf_strategy78_alert.py）共用本模組的 run_strategy，
@@ -6,6 +6,7 @@
 
 記號：「60/20」= 60K 的 20 均、「日/20」= 日 K 的 20 均。
 做空 = 把價格取負號後套用做多規則（H' = −L、L' = −H），但不檢查「60K 不是三線空排」。
+v8：吞噬棒在 00:00–04:00（夜盤後半段）不進場；出場只剩停損與 60/20 轉向（取消第 3 根未延續）。
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 import numpy as np
+
+STRATEGY_VERSION = "v8"  # 規則變更時遞增，即時通知會重發目前部位摘要
 
 
 @dataclass(frozen=True)
@@ -22,7 +25,7 @@ class Params:
     flat_atr_ratio: float = 0.2        # 60/5 走平：降幅 < 0.2 ATR
     room_lookback: int = 40            # 上方空間：前 N 根最高點
     daily_slope_lag: int = 3           # 日/20 比 N 天前高
-    no_follow_bars: int = 3            # 進場後第 N 根仍未延續則出場
+    no_entry_hours: tuple = (0, 1, 2, 3, 4)  # 不做凌晨：吞噬棒開始小時在此範圍不進場（v8）
     cost_pts: float = 5.0              # 每筆成本（點）
     atr_period: int = 14
 
@@ -66,7 +69,7 @@ class Trade:
     exit_index: Optional[int]
     exit_time: Optional[str]
     exit_price: float
-    exit_reason: str        # "stop" / "ma20" / "no_follow" / "open"
+    exit_reason: str        # "stop" / "ma20" / "open"
     pnl: float
     k_time: str = ""
     # 進場時的參考數值（通知用）
@@ -78,8 +81,8 @@ class Trade:
 
 
 EXIT_REASON_LABEL = {
-    "long": {"stop": "收破停損", "ma20": "收破 60/20 且下彎", "no_follow": "第 3 根未延續", "open": "未平倉"},
-    "short": {"stop": "收破停損", "ma20": "站上 60/20 且上彎", "no_follow": "第 3 根未延續", "open": "未平倉"},
+    "long": {"stop": "收破停損", "ma20": "收破 60/20 且下彎", "open": "未平倉"},
+    "short": {"stop": "收破停損", "ma20": "站上 60/20 且上彎", "open": "未平倉"},
 }
 
 
@@ -152,6 +155,8 @@ def _candidates(
             continue
         if not (C[e] > O[e] and C[e] > H[k]):
             continue
+        if int(bars.time[e][11:13]) in params.no_entry_hours:
+            continue
         if check_bear_stack and s5[e] < s10[e] < s20[e]:
             continue
         P, stop = C[e], L[e]
@@ -168,8 +173,6 @@ def _candidates(
                 reason = "stop"
             elif C[i] < s20[i] and s20[i] < s20[i - 1]:
                 reason = "ma20"
-            elif i - e == params.no_follow_bars and C[i] <= P:
-                reason = "no_follow"
             else:
                 continue
             exit_index, exit_price = i, C[i]
@@ -262,7 +265,6 @@ def format_event(event: StrategyEvent, symbol: str = "TXF", params: Params = Par
         risk = abs(t.entry_price - t.stop)
         stop_rule = "收盤跌破" if t.side == "long" else "收盤站上"
         ma_rule = "收破 60/20 且 60/20 下彎" if t.side == "long" else "站上 60/20 且 60/20 上彎"
-        follow = "未高於" if t.side == "long" else "未低於"
         daily_cmp = ">" if t.side == "long" else "<"
         return "\n".join([
             f"{'🟢' if t.side == 'long' else '🔴'} 回踩吞噬 {side_label}進場（台指 60K）",
@@ -271,8 +273,7 @@ def format_event(event: StrategyEvent, symbol: str = "TXF", params: Params = Par
             f"日K {info.get('daily_date')}：收 {info.get('daily_close', 0):.0f} {daily_cmp} 日/20 {info.get('d20', 0):.1f}",
             f"60/5 {info.get('s5', 0):.1f}｜60/10 {info.get('s10', 0):.1f}｜60/20 {info.get('s20', 0):.1f}｜60/60 {info.get('s60', 0):.1f}",
             f"{'下引棒' if t.side == 'long' else '上引棒'}：{t.k_time}",
-            f"出場（60K 收盤判斷）：{stop_rule} {t.stop:.0f} 停損；{ma_rule} 停利；"
-            f"第 {params.no_follow_bars} 根收盤{follow}進場價出場",
+            f"出場（60K 收盤判斷）：{stop_rule} {t.stop:.0f} 停損；{ma_rule} 停利",
         ])
     reason = EXIT_REASON_LABEL[t.side].get(t.exit_reason, t.exit_reason)
     return "\n".join([
@@ -284,13 +285,14 @@ def format_event(event: StrategyEvent, symbol: str = "TXF", params: Params = Par
     ])
 
 
-def format_status(trade: Optional[Trade], last_bar: str) -> str:
-    """首次執行時的部位摘要。"""
+def format_status(trade: Optional[Trade], last_bar: str, title: str = "通知啟用") -> str:
+    """首次執行或策略版本更新時的部位摘要。"""
+    head = f"ℹ️ 回踩吞噬 {title}（台指 60K，{STRATEGY_VERSION}）"
     if trade is None or not trade.is_open:
-        return f"ℹ️ 回踩吞噬 通知啟用（台指 60K）\n最新 60K：{last_bar}\n目前策略部位：空手"
+        return f"{head}\n最新 60K：{last_bar}\n目前策略部位：空手"
     side_label = "多單" if trade.side == "long" else "空單"
     return "\n".join([
-        "ℹ️ 回踩吞噬 通知啟用（台指 60K）",
+        head,
         f"最新 60K：{last_bar}",
         f"目前策略部位：{side_label} @ {trade.entry_price:.0f}（{trade.entry_time} 進場）｜停損 {trade.stop:.0f}",
     ])

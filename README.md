@@ -1193,10 +1193,15 @@ Bot:   📊 交易統計 (近30天)
        ...
 ```
 
-## 📈 台指期「回踩吞噬」策略（原策略 7、8 v7 混合版，Telegram 進出場通知）
+## 📈 台指期「回踩吞噬」策略（原策略 7、8 v8，Telegram 進出場通知）
 
 日 K 決定方向，60K 決定進出場；完整規格見 [docs/txf_strategy78_spec.md](docs/txf_strategy78_spec.md)。
 **不看實際持倉**，依策略自身的虛擬部位（一次一筆、固定一口、多空共用）在 60K 收盤觸發進場／出場時發 Telegram。
+
+規則摘要（做多；做空鏡像，但不檢查 60K 三線多排）：
+- 進場：日 K 收在日/20 上且日/20 上彎 → 60K 回踩 60/20 不破前 20 根低點、收下引（≥ 30%）→ 下一根紅 K 收過下引棒高點（吞噬棒）；
+  另需 60/5 走平、60K 非三線空排、上方前 40 根高點與 60/60 至少留一個停損距離，**吞噬棒在 00:00–04:00 不進場**
+- 出場（只看 60K 收盤）：收破吞噬棒低點停損；收破 60/20 且 60/20 下彎停利（v8 已取消「第 3 根未延續」出場）
 
 - 策略程式：`src/application/services/txf_strategy78.py`（`run_strategy` 由回測與即時通知共用，保證一致）
 - 資料：`src/application/services/txf_strategy78_data.py`
@@ -1205,20 +1210,23 @@ Bot:   📊 交易統計 (近30天)
   - 來源：workbench 歷史 JSON 暖機 → 期交所每筆成交 zip 補齊缺漏交易日（近月 TX）→ 富邦 intraday 5K（近月 TXF）聚合當盤 60K
   - 60K 需「已到收盤時間且最後一根 5K 已出現」才算完成，避免 API 延遲把缺尾巴的 K 棒當成完成
 
-**回測**（核對規格第 7 節：2024 起 122 筆 +15,891 點；2017–2023 327 筆 +1,299 點）：
+**回測**（核對規格第 7 節，v8：2024-01-01～2026-12-17 100 筆 +17,041 點；2017–2023 225 筆 +1,115 點）：
+
+> workbench 資料只到 2026-12-12（2024 起為 98 筆 +17,061）；加 `--store <60K 保存檔>` 併入期交所／富邦補齊的 K 棒即可重現規格的 100 筆。
 ```bash
 python scripts/backtest_txf_strategy78.py                                   # 2024-01-01 起
 python scripts/backtest_txf_strategy78.py --from 2017-01-01 --to 2024-01-01
 python scripts/backtest_txf_strategy78.py --csv reports/txf78_trades.csv    # 輸出交易明細
+python scripts/backtest_txf_strategy78.py --store /tmp/txf78.json           # 併入即時通知的 60K 保存檔
 ```
 
 **即時通知**（VM 上由 `txf78-alert@{day,night}` timer 每根 60K 收盤後 90 秒執行）：
 ```bash
 python scripts/run_txf_strategy78_alert.py --session night --store /tmp/txf78.json --dry-run  # 只印訊息
 ```
-- 首次執行（無 marker）只發一則「目前策略部位」摘要；之後只通知 marker 之後新發生的進場／出場
+- 首次執行（無 marker）或策略規則改版（`STRATEGY_VERSION` 與 `.version` 檔不同）只發一則「目前策略部位」摘要，不補發歷史事件；之後只通知 marker 之後新發生的進場／出場
 - Telegram 發送失敗不更新 marker，下次排程重送
-- VM 狀態：`/var/lib/mtx/state/txf78-60m-bars.json`（60K）與 `.marker`
+- VM 狀態：`/var/lib/mtx/state/txf78-60m-bars.json`（60K）、`.marker`、`.version`
 
 通知範例：
 ```
@@ -1228,7 +1236,7 @@ python scripts/run_txf_strategy78_alert.py --session night --store /tmp/txf78.js
 日K 2026-10-13：收 48392 > 日/20 48024.2
 60/5 48560.6｜60/10 48546.4｜60/20 48704.6｜60/60 49061.1
 下引棒：2026-10-13 20:00
-出場（60K 收盤判斷）：收盤跌破 48420 停損；收破 60/20 且 60/20 下彎 停利；第 3 根收盤未高於進場價出場
+出場（60K 收盤判斷）：收盤跌破 48420 停損；收破 60/20 且 60/20 下彎 停利
 
 ⚪️ 回踩吞噬 做多出場（台指 60K）
 商品：TXFX6｜出場棒：2026-10-13 22:00
@@ -1534,6 +1542,16 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.50.0 - 2026-12-18
+
+**回踩吞噬策略升級 v8**
+
+- 新增「不做凌晨」：吞噬棒開始時間在 00:00–04:00 不進場（`Params.no_entry_hours`）
+- 取消「進場後第 3 根收盤未延續」出場，只剩收破停損與 60/20 轉向
+- 回測與規格 v8 完全一致（2024-01-01～2026-12-17 100 筆 +17,041；2017–2023 225 筆 +1,115；出場原因 42/33/25 與 5 筆抽查皆相符）
+- `backtest_txf_strategy78.py` 新增 `--store`：併入即時通知的 60K 保存檔回測到最新
+- 即時通知新增策略版本檢查：版本變更時重發一則「回踩吞噬 規則更新（台指 60K，v8）」與目前策略部位，不補發依新規則重算出的歷史事件
 
 ### v5.49.1 - 2026-12-17
 

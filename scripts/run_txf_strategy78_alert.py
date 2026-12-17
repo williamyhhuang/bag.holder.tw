@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""台指期「回踩吞噬」策略（原策略 7、8 v7 混合版）：60K 收盤後判斷進出場，觸發時發 Telegram。
+"""台指期「回踩吞噬」策略（原策略 7、8 v8）：60K 收盤後判斷進出場，觸發時發 Telegram。
 
 不看實際持倉，依策略自身的虛擬部位（一次一筆、多空共用）發進場／出場通知。
 每次執行都以完整 60K 歷史重跑 run_strategy（與回測同一份程式），
@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config.settings import settings
 from src.application.services.txf_strategy78 import (
+    STRATEGY_VERSION,
     Bars,
     format_event,
     format_status,
@@ -153,13 +154,18 @@ def run(session: str, store_path: Path, dry_run: bool = False) -> int:
             return True
         return TelegramNotifier().send_message(text, parse_mode=None)
 
-    if not marker:
+    version_path = store_path.with_suffix(store_path.suffix + ".version")
+    version = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else ""
+    if not marker or version != STRATEGY_VERSION:
+        # 首次執行或規則改版：不補發歷史事件，只發目前策略部位
+        title = "通知啟用" if not marker else "規則更新"
         open_trade = trades[-1] if trades and trades[-1].is_open else None
-        if not send(format_status(open_trade, last_bar)):
+        if not send(format_status(open_trade, last_bar, title)):
             return 1
         if not dry_run:
             marker_path.write_text(last_bar, encoding="utf-8")
-        logger.info("首次執行，marker 設為 %s", last_bar)
+            version_path.write_text(STRATEGY_VERSION, encoding="utf-8")
+        logger.info("%s，marker 設為 %s", title, last_bar)
         return 0
 
     events = new_events(trades, marker)

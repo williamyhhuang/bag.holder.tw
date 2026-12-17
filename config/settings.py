@@ -1394,7 +1394,7 @@ class MTXMAAlertSettings(BaseSettings):
 
 
 class TXFStrategy78Settings(BaseSettings):
-    """台指期「回踩吞噬」策略（原策略 7、8 v7 混合版） Telegram 通知（scripts/run_txf_strategy78_alert.py）"""
+    """台指期「回踩吞噬」策略（原策略 7、8 v8） Telegram 通知（scripts/run_txf_strategy78_alert.py）"""
     enabled: bool = Field(
         default=True,
         validation_alias=AliasChoices("TXF78_ALERT_ENABLED"),

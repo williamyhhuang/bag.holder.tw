@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""台指期「回踩吞噬」策略（原策略 7、8 v7 混合版）回測（與即時通知共用 run_strategy）。
+"""台指期「回踩吞噬」策略（原策略 7、8 v8）回測（與即時通知共用 run_strategy）。
 
 資料：txf-chart-workbench 60K／日 K JSON，快取於 data/cache/txf_workbench/。
 
@@ -8,6 +8,7 @@
   python scripts/backtest_txf_strategy78.py --from 2017-01-01 --to 2024-01-01
   python scripts/backtest_txf_strategy78.py --csv reports/txf78_trades.csv
   python scripts/backtest_txf_strategy78.py --refresh                    # 重新下載資料
+  python scripts/backtest_txf_strategy78.py --store /tmp/txf78.json      # 併入即時通知的 60K 保存檔（補 workbench 之後）
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config.settings import settings
 from src.application.services.txf_strategy78 import EXIT_REASON_LABEL, Bars, run_strategy, summarize
-from src.application.services.txf_strategy78_data import fetch_workbench_year
+from src.application.services.txf_strategy78_data import daily_from_60k, fetch_workbench_year, load_store, merge_rows
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "cache" / "txf_workbench"
 
@@ -48,12 +49,19 @@ def main() -> int:
     parser.add_argument("--to", dest="date_to", default=None, help="下引棒時間迄（不含）")
     parser.add_argument("--csv", type=Path, default=None, help="輸出交易明細 CSV")
     parser.add_argument("--refresh", action="store_true", help="重新下載所有年份")
+    parser.add_argument("--store", type=Path, default=None,
+                        help="併入即時通知的 60K 保存檔（workbench 之後的期交所／富邦資料）；日 K 改由 60K 推得")
     args = parser.parse_args()
 
     start_year = int(args.date_from[:4]) - 1
     last_year = date.today().year
-    bars60 = Bars.from_rows(load_tf("60", max(2015, start_year), last_year, args.refresh))
-    daily = Bars.from_rows(load_tf("D", max(2014, start_year - 1), last_year, args.refresh))
+    rows60 = load_tf("60", max(2015, start_year), last_year, args.refresh)
+    if args.store:
+        rows60 = merge_rows(rows60, load_store(args.store))
+        daily = Bars.from_rows(daily_from_60k(rows60))
+    else:
+        daily = Bars.from_rows(load_tf("D", max(2014, start_year - 1), last_year, args.refresh))
+    bars60 = Bars.from_rows(rows60)
     trades = run_strategy(bars60, daily, date_from=args.date_from, date_to=args.date_to)
 
     s = summarize(trades)
