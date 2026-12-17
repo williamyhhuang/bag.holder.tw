@@ -99,6 +99,7 @@ scripts/
 !scripts/run_backtest.py
 !scripts/run_mtx_trader.py
 !scripts/run_mtx_60m_alert.py
+!scripts/run_txf_strategy78_alert.py
 !scripts/download_taifex_tick.py
 
 # Backup files

@@ -1545,6 +1545,7 @@ docker compose up -d
 - VM 新增 `txf78-alert@{day,night}` timer；新增 Terraform 變數 `txf78_alerts_enabled`（預設 `true`），
   `mtx_alerts_enabled` 改為只控制微台均線／K 棒策略 timer，兩者皆關才關機
 - 新增 `TXFStrategy78Settings`（`TXF78_*`）
+- `.dockerignore` 放行 `scripts/run_txf_strategy78_alert.py`（修正 image build 找不到腳本）
 
 ### v5.48.0 - 2026-12-17
 
