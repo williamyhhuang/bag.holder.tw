@@ -31,3 +31,9 @@ variable "txf78_alerts_enabled" {
   type        = bool
   default     = true
 }
+
+variable "schedules_enabled" {
+  description = "全部排程總開關：false 時 MTX VM 關機（TERMINATED）且所有 Cloud Scheduler 排程（含 ma-cross 14:30）暫停"
+  type        = bool
+  default     = false
+}

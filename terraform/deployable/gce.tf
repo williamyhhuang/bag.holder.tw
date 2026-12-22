@@ -22,7 +22,8 @@ locals {
   mtx_image_latest = "${split(":", var.image)[0]}:latest"
   mtx_vm_zone      = "${var.region}-b"
   mtx_vm_name      = "bag-holder-mtx-trader"
-  mtx_vm_enabled   = var.mtx_alerts_enabled || var.txf78_alerts_enabled
+  # 總開關 schedules_enabled=false 時：VM 關機、所有啟動／關機排程暫停
+  mtx_vm_enabled = var.schedules_enabled && (var.mtx_alerts_enabled || var.txf78_alerts_enabled)
 }
 
 resource "google_compute_instance" "mtx_trader" {
@@ -220,7 +221,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_stop_midday" {
   schedule         = "55 13 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"
@@ -239,7 +240,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_stop_overnight" {
   schedule         = "10 5 * * 2-6"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"
@@ -258,7 +259,7 @@ resource "google_cloud_scheduler_job" "mtx_vm_weekend_stop" {
   schedule         = "30 5 * * 6"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "60s"
-  paused           = false
+  paused           = !local.mtx_vm_enabled
 
   http_target {
     http_method = "POST"

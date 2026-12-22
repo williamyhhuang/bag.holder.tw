@@ -339,7 +339,7 @@ resource "google_cloud_scheduler_job" "run_ma_cross" {
   schedule         = "30 14 * * 1-5"
   time_zone        = "Asia/Taipei"
   attempt_deadline = "320s"
-  paused           = false
+  paused           = !var.schedules_enabled
 
   http_target {
     http_method = "POST"

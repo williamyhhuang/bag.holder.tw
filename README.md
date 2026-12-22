@@ -1393,7 +1393,10 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
 | `txf78-alert@night.service` | 週一至五 16:01:30–翌日 05:01:30 每小時 | 回踩吞噬策略 夜盤 60K 進出場 |
 
 > 🔕 **微台通知關閉中**：60K／5K 排列、K 棒策略與持倉訊號由 Terraform 變數 `mtx_alerts_enabled` 控制（預設 `false`，VM 不安裝這些 timer）。
-> 🔔 **回踩吞噬策略通知開啟中**：由 `txf78_alerts_enabled` 控制（預設 `true`）。
+> 🔔 **回踩吞噬策略通知**：由 `txf78_alerts_enabled` 控制（預設 `true`）。
+>
+> ⏸️ **全部排程總開關 `schedules_enabled`（預設 `false`，目前全部停止）**：false 時 MTX VM 設為 `TERMINATED`，所有 Cloud Scheduler 排程（VM 啟動／keepalive／關機、14:30 ma-cross）暫停，上面兩個通知開關一併失效。
+> 恢復：`terraform apply -var="schedules_enabled=true" ...`，或把 `terraform/deployable/variables.tf` 的 default 改回 `true` 後 push。
 > 兩個變數**皆為 `false`** 時才會暫停所有啟動 VM 的 Cloud Scheduler（keepalive / preopen）並把 VM 設為 `TERMINATED`。
 > 開關方式：改 `terraform/deployable/variables.tf` 的預設值後 push，CI 套用後下次開機（startup-script）生效。
 
@@ -1542,6 +1545,14 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.51.0 - 2026-12-23
+
+**停止所有 VM 與排程**
+
+- 新增 Terraform 變數 `schedules_enabled`（預設 `false`）：MTX VM 設為 `TERMINATED`，MTX VM 9 個排程與 `bag-holder-run-ma-cross-trigger` 全部暫停
+- 原本寫死 `paused = false` 的 VM 關機排程與 ma-cross 排程改由總開關控制，避免 CI 部署時又被重新啟用
+- 恢復方式：`schedules_enabled=true`（仍受 `mtx_alerts_enabled`／`txf78_alerts_enabled` 控制 VM）
 
 ### v5.50.0 - 2026-12-18
 
