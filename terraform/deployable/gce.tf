@@ -94,6 +94,9 @@ resource "google_logging_project_exclusion" "mtx_guest_agent_info" {
 # 尚未執行的最新一次 60K 檢查。
 # 台北 09:00–13:50 週一至週五；08:35–08:55 由 preopen job 負責。
 resource "google_cloud_scheduler_job" "mtx_vm_keepalive_day" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-keepalive-day"
   region           = var.region
   project          = var.project_id
@@ -116,6 +119,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_day" {
 
 # 台北 00:00–04:50 週二至週六；05:00 由 close keepalive 負責。
 resource "google_cloud_scheduler_job" "mtx_vm_keepalive_overnight" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-keepalive-overnight"
   region           = var.region
   project          = var.project_id
@@ -139,6 +145,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_overnight" {
 
 # 日盤 08:45 開盤；提前 10 分鐘啟動，並在 08:45/08:55 補拉 Spot VM。
 resource "google_cloud_scheduler_job" "mtx_vm_preopen_day" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-preopen-day"
   region           = var.region
   project          = var.project_id
@@ -158,6 +167,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_preopen_day" {
 
 # 夜盤 15:00 開盤；提前 10 分鐘啟動。
 resource "google_cloud_scheduler_job" "mtx_vm_preopen_night" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-preopen-night"
   region           = var.region
   project          = var.project_id
@@ -177,6 +189,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_preopen_night" {
 
 # 台北 15:00–23:50 週一至週五，Spot 搶占後最多 10 分鐘拉回。
 resource "google_cloud_scheduler_job" "mtx_vm_keepalive_night" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-keepalive-night"
   region           = var.region
   project          = var.project_id
@@ -196,6 +211,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_night" {
 
 # 05:00 收盤時確認 VM 已啟動，讓 05:01 的最後通知可以執行。
 resource "google_cloud_scheduler_job" "mtx_vm_keepalive_close" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-keepalive-close"
   region           = var.region
   project          = var.project_id
@@ -215,6 +233,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_keepalive_close" {
 
 # 日盤 13:45 收盤後關機；14:50 再由夜盤 preopen 拉起。
 resource "google_cloud_scheduler_job" "mtx_vm_stop_midday" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-stop-midday"
   region           = var.region
   project          = var.project_id
@@ -234,6 +255,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_stop_midday" {
 
 # 夜盤 05:00 收盤，保留 10 分鐘讓 05:01 最後通知完成後關機。
 resource "google_cloud_scheduler_job" "mtx_vm_stop_overnight" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-stop-overnight"
   region           = var.region
   project          = var.project_id
@@ -253,6 +277,9 @@ resource "google_cloud_scheduler_job" "mtx_vm_stop_overnight" {
 
 # ── 週末關機：週六 05:30（最後通知 05:01）→ 週一 08:00 由 keepalive 拉起 ──
 resource "google_cloud_scheduler_job" "mtx_vm_weekend_stop" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-mtx-vm-weekend-stop"
   region           = var.region
   project          = var.project_id

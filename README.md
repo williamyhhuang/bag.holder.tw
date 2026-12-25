@@ -1395,7 +1395,8 @@ VM 上的 systemd timer 每根 60K 收完後啟動一次性 Docker container。�
 > 🔕 **微台通知關閉中**：60K／5K 排列、K 棒策略與持倉訊號由 Terraform 變數 `mtx_alerts_enabled` 控制（預設 `false`，VM 不安裝這些 timer）。
 > 🔔 **回踩吞噬策略通知**：由 `txf78_alerts_enabled` 控制（預設 `true`）。
 >
-> ⏸️ **全部排程總開關 `schedules_enabled`（預設 `false`，目前全部停止）**：false 時 MTX VM 設為 `TERMINATED`，所有 Cloud Scheduler 排程（VM 啟動／keepalive／關機、14:30 ma-cross）暫停，上面兩個通知開關一併失效。
+> ⏸️ **全部排程總開關 `schedules_enabled`（預設 `false`，目前全部停止）**：false 時 MTX VM 設為 `TERMINATED`，所有 Cloud Scheduler 排程（VM 啟動／keepalive／關機、14:30 ma-cross）**完全不建立**（暫停的 job 仍按數量收費，每 job 每月 US$0.10），上面兩個通知開關一併失效。
+> 手動建立的舊排程 `stock-monitor-workflow` 已刪除，設定備份在 `terraform/backup/stock-monitor-workflow.scheduler.yaml`。
 > 恢復：`terraform apply -var="schedules_enabled=true" ...`，或把 `terraform/deployable/variables.tf` 的 default 改回 `true` 後 push。
 > 兩個變數**皆為 `false`** 時才會暫停所有啟動 VM 的 Cloud Scheduler（keepalive / preopen）並把 VM 設為 `TERMINATED`。
 > 開關方式：改 `terraform/deployable/variables.tf` 的預設值後 push，CI 套用後下次開機（startup-script）生效。
@@ -1545,6 +1546,14 @@ docker compose up -d
 ```
 
 ## 📝 更新日誌
+
+### v5.52.0 - 2026-12-26
+
+**刪除所有 Cloud Scheduler job，停止排程費用**
+
+- Cloud Scheduler 按「存在的 job 數」收費，暫停仍計費；14 個 Terraform 排程改為 `count = var.schedules_enabled ? 1 : 0`，開關關閉時不建立
+- 刪除 bag-holder-tw 現有 15 個 job；不在 Terraform 內的 `stock-monitor-workflow` 設定備份到 `terraform/backup/`
+- 恢復：`schedules_enabled` 改 `true` 後部署，Terraform 會重建 14 個排程
 
 ### v5.51.0 - 2026-12-23
 

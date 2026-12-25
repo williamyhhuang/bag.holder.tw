@@ -27,3 +27,14 @@ def test_vm_and_ma_cross_follow_master_switch():
     main = _read("main.tf")
     block = main[main.index('resource "google_cloud_scheduler_job" "run_ma_cross"'):]
     assert re.search(r"paused\s*=\s*!var\.schedules_enabled", block.split("\n}\n")[0])
+
+
+def test_every_scheduler_job_uses_count_switch():
+    """暫停的 Cloud Scheduler job 仍會收費，關閉時必須完全不建立"""
+    for name in ("main.tf", "gce.tf"):
+        text = _read(name)
+        blocks = re.split(r'(?=resource "google_cloud_scheduler_job")', text)[1:]
+        assert blocks, f"{name} 沒有 scheduler job"
+        for b in blocks:
+            head = b.split("\n}\n")[0]
+            assert re.search(r"count\s*=\s*var\.schedules_enabled \? 1 : 0", head), head.splitlines()[0]

@@ -241,6 +241,9 @@ resource "google_workflows_workflow" "run_ma_cross" {
 # ── Cloud Scheduler → GCP Workflows ──────────────────────────────────────────
 # 台北時間 14:40 週一至週五（收盤後下載當日資料＋計算訊號）
 resource "google_cloud_scheduler_job" "run_jobs" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-run-jobs-trigger"
   region           = var.region
   project          = var.project_id
@@ -264,6 +267,9 @@ resource "google_cloud_scheduler_job" "run_jobs" {
 
 # 台北時間 10:00 / 11:00 / 12:00 週一至週五（整點：signals + 持倉賣出檢查）
 resource "google_cloud_scheduler_job" "run_jobs_mid_hour" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-run-jobs-mid-hour-trigger"
   region           = var.region
   project          = var.project_id
@@ -287,6 +293,9 @@ resource "google_cloud_scheduler_job" "run_jobs_mid_hour" {
 
 # 台北時間 9:30 / 10:30 / 11:30 / 12:30 週一至週五（半點：signals + 持倉賣出檢查）
 resource "google_cloud_scheduler_job" "run_jobs_half_hour" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-run-jobs-half-hour-trigger"
   region           = var.region
   project          = var.project_id
@@ -310,6 +319,9 @@ resource "google_cloud_scheduler_job" "run_jobs_half_hour" {
 
 # 台北時間 14:35 週一至週五（收盤後同步 Fubon 今日成交記錄至 Google Sheets）
 resource "google_cloud_scheduler_job" "sync_trades" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-sync-trades-trigger"
   region           = var.region
   project          = var.project_id
@@ -333,6 +345,9 @@ resource "google_cloud_scheduler_job" "sync_trades" {
 
 # 台北時間 14:30 週一至週五（收盤後下載當日資料 → ma-cross 選股 → Telegram）
 resource "google_cloud_scheduler_job" "run_ma_cross" {
+  # schedules_enabled=false 時不建立（Cloud Scheduler 暫停的 job 仍按存在數量收費）
+  count = var.schedules_enabled ? 1 : 0
+
   name             = "bag-holder-run-ma-cross-trigger"
   region           = var.region
   project          = var.project_id

@@ -1,0 +1,28 @@
+attemptDeadline: 180s
+httpTarget:
+  body: e30=
+  headers:
+    Content-Type: application/octet-stream
+    User-Agent: Google-Cloud-Scheduler
+  httpMethod: POST
+  oauthToken:
+    scope: https://www.googleapis.com/auth/cloud-platform
+    serviceAccountEmail: bag-holder-runner@bag-holder-tw.iam.gserviceaccount.com
+  uri: https://workflowexecutions.googleapis.com/v1/projects/bag-holder-tw/locations/asia-east1/workflows/stock-monitor-workflow/executions
+name: projects/bag-holder-tw/locations/asia-east1/jobs/stock-monitor-workflow
+retryConfig:
+  maxBackoffDuration: 3600s
+  maxDoublings: 5
+  maxRetryDuration: 0s
+  minBackoffDuration: 5s
+schedule: 10 8 * * 1-5
+state: PAUSED
+status:
+  code: -1
+timeZone: Asia/Taipei
+userUpdateTime: '2026-04-29T16:09:19.258899Z'
+# 備份於 2026-12-26（job 已刪除，不在 Terraform 管理內）。重建：
+# gcloud scheduler jobs create http stock-monitor-workflow --project=bag-holder-tw --location=asia-east1 \
+#   --schedule="10 8 * * 1-5" --time-zone=Asia/Taipei --http-method=POST --attempt-deadline=180s \
+#   --uri=https://workflowexecutions.googleapis.com/v1/projects/bag-holder-tw/locations/asia-east1/workflows/stock-monitor-workflow/executions \
+#   --oauth-service-account-email=bag-holder-runner@bag-holder-tw.iam.gserviceaccount.com --message-body='{}'
